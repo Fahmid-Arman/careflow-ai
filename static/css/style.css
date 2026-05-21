@@ -1,0 +1,266 @@
+/* ============================================================
+   UniCareFlow — Global Stylesheet
+   Project: UniCareFlow - Student Support and Accommodation
+            Management System
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   Google Fonts Import
+   ------------------------------------------------------------ */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+/* ------------------------------------------------------------
+   CSS Custom Properties (Design Tokens)
+   ------------------------------------------------------------ */
+:root {
+  /* Brand colours */
+  --ucf-primary:        #1a56db;
+  --ucf-primary-dark:   #1e429f;
+  --ucf-primary-light:  #e8f0fe;
+  --ucf-accent:         #0ea5e9;
+  --ucf-success:        #16a34a;
+  --ucf-warning:        #d97706;
+  --ucf-danger:         #dc2626;
+  --ucf-info:           #0891b2;
+
+  /* Neutrals */
+  --ucf-bg:             #f8fafc;
+  --ucf-surface:        #ffffff;
+  --ucf-border:         #e2e8f0;
+  --ucf-text:           #1e293b;
+  --ucf-text-muted:     #64748b;
+
+  /* Navbar */
+  --ucf-navbar-bg:      #1e3a8a;
+
+  /* Spacing */
+  --ucf-radius:         0.5rem;
+  --ucf-radius-lg:      0.75rem;
+
+  /* Shadow */
+  --ucf-shadow-sm:      0 1px 3px rgba(0, 0, 0, 0.08);
+  --ucf-shadow:         0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+/* ------------------------------------------------------------
+   Base Reset & Typography
+   ------------------------------------------------------------ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: 'Inter', sans-serif;
+  background-color: var(--ucf-bg);
+  color: var(--ucf-text);
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  line-height: 1.6;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-weight: 600;
+  color: var(--ucf-text);
+}
+
+a {
+  color: var(--ucf-primary);
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+a:hover {
+  color: var(--ucf-primary-dark);
+}
+
+/* ------------------------------------------------------------
+   Navbar
+   ------------------------------------------------------------ */
+.ucf-navbar {
+  background-color: var(--ucf-navbar-bg);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
+.ucf-navbar .navbar-brand {
+  font-size: 1.25rem;
+  letter-spacing: -0.01em;
+}
+
+.ucf-navbar .nav-link {
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85) !important;
+  transition: color 0.2s ease;
+}
+
+.ucf-navbar .nav-link:hover,
+.ucf-navbar .nav-link.active {
+  color: #ffffff !important;
+}
+
+/* ------------------------------------------------------------
+   Main Content Area
+   ------------------------------------------------------------ */
+.ucf-main {
+  flex: 1;
+  padding-top: 2rem;
+  padding-bottom: 3rem;
+}
+
+/* ------------------------------------------------------------
+   Footer
+   ------------------------------------------------------------ */
+.ucf-footer {
+  background-color: var(--ucf-surface);
+  border-top: 1px solid var(--ucf-border);
+}
+
+/* ------------------------------------------------------------
+   Cards
+   ------------------------------------------------------------ */
+.ucf-card {
+  background: var(--ucf-surface);
+  border: 1px solid var(--ucf-border);
+  border-radius: var(--ucf-radius-lg);
+  box-shadow: var(--ucf-shadow-sm);
+  padding: 1.5rem;
+  transition: box-shadow 0.2s ease;
+}
+
+.ucf-card:hover {
+  box-shadow: var(--ucf-shadow);
+}
+
+/* ------------------------------------------------------------
+   Buttons
+   ------------------------------------------------------------ */
+.btn-ucf-primary {
+  background-color: var(--ucf-primary);
+  color: #fff;
+  border: none;
+  border-radius: var(--ucf-radius);
+  padding: 0.5rem 1.25rem;
+  font-weight: 500;
+  transition: background-color 0.2s ease, transform 0.1s ease;
+}
+
+.btn-ucf-primary:hover {
+  background-color: var(--ucf-primary-dark);
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+/* ------------------------------------------------------------
+   Status Badges
+   ------------------------------------------------------------ */
+.badge-pending   { background-color: var(--ucf-warning); color: #fff; }
+.badge-open      { background-color: var(--ucf-info);    color: #fff; }
+.badge-progress  { background-color: var(--ucf-accent);  color: #fff; }
+.badge-resolved  { background-color: var(--ucf-success); color: #fff; }
+.badge-closed    { background-color: #6b7280;            color: #fff; }
+.badge-approved  { background-color: var(--ucf-success); color: #fff; }
+.badge-rejected  { background-color: var(--ucf-danger);  color: #fff; }
+
+/* ------------------------------------------------------------
+   Page Header
+   ------------------------------------------------------------ */
+.ucf-page-header {
+  border-bottom: 2px solid var(--ucf-primary-light);
+  margin-bottom: 1.5rem;
+  padding-bottom: 0.75rem;
+}
+
+.ucf-page-header h1 {
+  font-size: 1.75rem;
+  color: var(--ucf-primary-dark);
+}
+
+/* ------------------------------------------------------------
+   Forms
+   ------------------------------------------------------------ */
+.ucf-form-card {
+  background: var(--ucf-surface);
+  border: 1px solid var(--ucf-border);
+  border-radius: var(--ucf-radius-lg);
+  box-shadow: var(--ucf-shadow-sm);
+  padding: 2rem;
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.ucf-form-card label {
+  font-weight: 500;
+  font-size: 0.9rem;
+  color: var(--ucf-text);
+}
+
+.form-control:focus {
+  border-color: var(--ucf-primary);
+  box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.15);
+}
+
+/* ------------------------------------------------------------
+   Tables
+   ------------------------------------------------------------ */
+.ucf-table {
+  background: var(--ucf-surface);
+  border-radius: var(--ucf-radius-lg);
+  overflow: hidden;
+  box-shadow: var(--ucf-shadow-sm);
+}
+
+.ucf-table thead th {
+  background-color: var(--ucf-primary-light);
+  color: var(--ucf-primary-dark);
+  font-weight: 600;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 2px solid var(--ucf-border);
+}
+
+/* ------------------------------------------------------------
+   Dashboard stat widgets
+   ------------------------------------------------------------ */
+.ucf-stat-card {
+  background: var(--ucf-surface);
+  border-left: 4px solid var(--ucf-primary);
+  border-radius: var(--ucf-radius);
+  padding: 1.25rem 1.5rem;
+  box-shadow: var(--ucf-shadow-sm);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ucf-stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--ucf-shadow);
+}
+
+.ucf-stat-card .stat-number {
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--ucf-primary);
+}
+
+.ucf-stat-card .stat-label {
+  font-size: 0.85rem;
+  color: var(--ucf-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* ------------------------------------------------------------
+   Utility helpers
+   ------------------------------------------------------------ */
+.text-ucf-muted  { color: var(--ucf-text-muted) !important; }
+.bg-ucf-light    { background-color: var(--ucf-primary-light) !important; }
+.border-ucf      { border-color: var(--ucf-border) !important; }
