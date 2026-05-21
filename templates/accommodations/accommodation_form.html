@@ -1,0 +1,101 @@
+{% extends "base/base.html" %}
+
+{% block title %}Submit Accommodation Request — UniCareFlow{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Page header -->
+  <div class="ucf-page-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+    <div>
+      <h1><i class="bi bi-file-earmark-plus-fill me-2 text-primary"></i>Submit Accommodation Request</h1>
+      <p class="text-muted mb-0">Request academic support or special arrangement from the university.</p>
+    </div>
+    <a href="{% url 'accommodations:my_accommodations' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i>Back to My Requests
+    </a>
+  </div>
+
+  <div class="row mt-4">
+
+    <!-- Form -->
+    <div class="col-lg-8">
+      <div class="ucf-card">
+        <form method="post" id="accommodation-form" novalidate>
+          {% csrf_token %}
+
+          <!-- Accommodation type -->
+          <div class="mb-3">
+            <label for="{{ form.accommodation_type.id_for_label }}" class="form-label fw-semibold">
+              {{ form.accommodation_type.label }} <span class="text-danger">*</span>
+            </label>
+            {{ form.accommodation_type }}
+            {% if form.accommodation_type.help_text %}
+              <div class="form-text">{{ form.accommodation_type.help_text }}</div>
+            {% endif %}
+            {% for error in form.accommodation_type.errors %}
+              <div class="text-danger small mt-1">{{ error }}</div>
+            {% endfor %}
+          </div>
+
+          <!-- Reason -->
+          <div class="mb-3">
+            <label for="{{ form.reason.id_for_label }}" class="form-label fw-semibold">
+              {{ form.reason.label }} <span class="text-danger">*</span>
+            </label>
+            {{ form.reason }}
+            {% if form.reason.help_text %}
+              <div class="form-text">{{ form.reason.help_text }}</div>
+            {% endif %}
+            {% for error in form.reason.errors %}
+              <div class="text-danger small mt-1">{{ error }}</div>
+            {% endfor %}
+          </div>
+
+          <!-- Supporting info -->
+          <div class="mb-4">
+            <label for="{{ form.supporting_info.id_for_label }}" class="form-label fw-semibold">
+              {{ form.supporting_info.label }} <span class="text-danger">*</span>
+            </label>
+            {{ form.supporting_info }}
+            {% if form.supporting_info.help_text %}
+              <div class="form-text">{{ form.supporting_info.help_text }}</div>
+            {% endif %}
+            {% for error in form.supporting_info.errors %}
+              <div class="text-danger small mt-1">{{ error }}</div>
+            {% endfor %}
+          </div>
+
+          <!-- Buttons -->
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary fw-semibold" id="submit-accommodation-btn">
+              <i class="bi bi-send me-1"></i>Submit Request
+            </button>
+            <a href="{% url 'accommodations:my_accommodations' %}" class="btn btn-outline-secondary">Cancel</a>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Info sidebar -->
+    <div class="col-lg-4 mt-4 mt-lg-0">
+      <div class="ucf-card bg-ucf-light">
+        <h6 class="fw-semibold text-primary mb-3">
+          <i class="bi bi-info-circle me-2"></i>What happens next?
+        </h6>
+        <ol class="small text-muted ps-3 mb-0">
+          <li class="mb-2">Your request is submitted and marked <strong>Submitted</strong>.</li>
+          <li class="mb-2">A reviewer will assess your request.</li>
+          <li class="mb-2">You will be notified of the outcome.</li>
+          <li>You can track your request status below.</li>
+        </ol>
+        <hr />
+        <a href="{% url 'accommodations:my_accommodations' %}" class="btn btn-outline-primary btn-sm w-100">
+          <i class="bi bi-list-ul me-1"></i>My Accommodation Requests
+        </a>
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}

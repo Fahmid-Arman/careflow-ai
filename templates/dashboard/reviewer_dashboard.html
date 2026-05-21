@@ -13,6 +13,15 @@
     <span class="badge bg-warning text-dark px-3 py-2" style="font-size: 0.85rem;">Reviewer</span>
   </div>
 
+  <!-- Quick actions -->
+  <div class="row g-3 mt-1">
+    <div class="col-auto">
+      <a href="{% url 'accommodations:all_accommodations' %}" class="btn btn-primary" id="review-accommodations-btn">
+        <i class="bi bi-clipboard2-check me-1"></i>Review Accommodation Requests
+      </a>
+    </div>
+  </div>
+
   <div class="row g-4 mt-1">
     <div class="col-sm-6 col-lg-3">
       <div class="ucf-stat-card">
@@ -38,11 +47,6 @@
         <div class="stat-label">Under Review</div>
       </div>
     </div>
-  </div>
-
-  <div class="alert alert-info mt-4">
-    <i class="bi bi-info-circle me-2"></i>
-    <strong>Coming soon:</strong> Review accommodation requests and make approval decisions.
   </div>
 
 </div>

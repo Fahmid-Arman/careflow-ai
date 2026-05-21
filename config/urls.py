@@ -19,4 +19,7 @@ urlpatterns = [
 
     # Appointments: /appointments/my-appointments/, etc.
     path('appointments/', include('appointments.urls')),
+
+    # Accommodation requests: /accommodations/submit/, etc.
+    path('accommodations/', include('accommodations.urls')),
 ]
