@@ -108,7 +108,7 @@ DATABASES = {
 # Custom User Model
 # NOTE: This line will be uncommented in Commit 3 once the custom User model
 # is created inside the 'accounts' app.
-# AUTH_USER_MODEL = 'accounts.User'
+AUTH_USER_MODEL = 'accounts.User'
 # ---------------------------------------------------------------------------
 
 
