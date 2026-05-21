@@ -1,0 +1,78 @@
+{% extends "base/base.html" %}
+
+{% block title %}All Support Requests — UniCareFlow{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Page header -->
+  <div class="ucf-page-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+    <div>
+      <h1><i class="bi bi-collection-fill me-2 text-primary"></i>All Support Requests</h1>
+      <p class="text-muted mb-0">
+        {{ support_requests.count }} request{{ support_requests.count|pluralize }} in the system
+      </p>
+    </div>
+  </div>
+
+  <div class="mt-4">
+    {% if support_requests %}
+      <div class="ucf-table table-responsive">
+        <table class="table table-hover mb-0">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Student</th>
+              <th>Subject</th>
+              <th>Type</th>
+              <th>Status</th>
+              <th>Submitted</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for req in support_requests %}
+              <tr>
+                <td class="text-muted small">{{ req.pk }}</td>
+                <td>
+                  <span class="fw-semibold">{{ req.student.get_full_name|default:req.student.username }}</span>
+                  <br />
+                  <span class="text-muted small">{{ req.student.email }}</span>
+                </td>
+                <td>{{ req.subject }}</td>
+                <td>
+                  <span class="badge bg-secondary">{{ req.get_request_type_display }}</span>
+                </td>
+                <td>
+                  {% if req.status == 'PENDING' %}
+                    <span class="badge badge-pending">Pending</span>
+                  {% elif req.status == 'IN_PROGRESS' %}
+                    <span class="badge badge-progress">In Progress</span>
+                  {% elif req.status == 'RESOLVED' %}
+                    <span class="badge badge-resolved">Resolved</span>
+                  {% else %}
+                    <span class="badge badge-closed">Closed</span>
+                  {% endif %}
+                </td>
+                <td class="text-muted small">{{ req.created_at|date:"N j, Y" }}</td>
+                <td class="text-end">
+                  <a href="{% url 'cases:detail' req.pk %}" class="btn btn-sm btn-outline-primary">
+                    <i class="bi bi-eye me-1"></i>View
+                  </a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="ucf-card text-center py-5">
+        <i class="bi bi-inbox text-muted" style="font-size: 3rem;"></i>
+        <h5 class="mt-3 text-muted">No support requests yet</h5>
+        <p class="text-muted">No students have submitted requests yet.</p>
+      </div>
+    {% endif %}
+  </div>
+
+</div>
+{% endblock %}

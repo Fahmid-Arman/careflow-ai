@@ -1,0 +1,80 @@
+{% extends "base/base.html" %}
+
+{% block title %}Support Request Detail — UniCareFlow{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Page header -->
+  <div class="ucf-page-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+    <div>
+      <h1><i class="bi bi-file-text-fill me-2 text-primary"></i>Support Request Detail</h1>
+      <p class="text-muted mb-0">Reference #{{ support_request.pk }}</p>
+    </div>
+    <!-- Back link depends on role -->
+    {% if user.is_student %}
+      <a href="{% url 'cases:my_support_requests' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-arrow-left me-1"></i>My Requests
+      </a>
+    {% else %}
+      <a href="{% url 'cases:all_requests' %}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-arrow-left me-1"></i>All Requests
+      </a>
+    {% endif %}
+  </div>
+
+  <div class="row mt-4">
+    <div class="col-lg-8">
+      <div class="ucf-card">
+
+        <!-- Status badge -->
+        <div class="mb-3">
+          {% if support_request.status == 'PENDING' %}
+            <span class="badge badge-pending fs-6 px-3 py-2">Pending</span>
+          {% elif support_request.status == 'IN_PROGRESS' %}
+            <span class="badge badge-progress fs-6 px-3 py-2">In Progress</span>
+          {% elif support_request.status == 'RESOLVED' %}
+            <span class="badge badge-resolved fs-6 px-3 py-2">Resolved</span>
+          {% else %}
+            <span class="badge badge-closed fs-6 px-3 py-2">Closed</span>
+          {% endif %}
+          <span class="badge bg-secondary ms-2">{{ support_request.get_request_type_display }}</span>
+        </div>
+
+        <!-- Subject -->
+        <h4 class="fw-semibold mb-1">{{ support_request.subject }}</h4>
+        <p class="text-muted small mb-4">
+          Submitted by <strong>{{ support_request.student.get_full_name|default:support_request.student.username }}</strong>
+          on {{ support_request.created_at|date:"N j, Y, g:i a" }}
+        </p>
+
+        <hr />
+
+        <!-- Description -->
+        <h6 class="fw-semibold text-primary mb-2">
+          <i class="bi bi-chat-text me-2"></i>Description
+        </h6>
+        <p class="mb-4" style="white-space: pre-line;">{{ support_request.description }}</p>
+
+        <hr />
+
+        <!-- Metadata -->
+        <dl class="row small text-muted mb-0">
+          <dt class="col-sm-4">Student ID</dt>
+          <dd class="col-sm-8">
+            {% if support_request.student.student_profile %}
+              {{ support_request.student.student_profile.student_id }}
+            {% else %}
+              —
+            {% endif %}
+          </dd>
+          <dt class="col-sm-4">Last Updated</dt>
+          <dd class="col-sm-8">{{ support_request.updated_at|date:"N j, Y, g:i a" }}</dd>
+        </dl>
+
+      </div>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

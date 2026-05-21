@@ -13,4 +13,7 @@ urlpatterns = [
 
     # Student profiles: /students/profile/, /students/profile/edit/
     path('students/', include('students.urls')),
+
+    # Support requests: /cases/submit/, /cases/my-requests/, etc.
+    path('cases/', include('cases.urls')),
 ]

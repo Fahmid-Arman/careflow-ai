@@ -22,8 +22,18 @@
       </a>
     </div>
     <div class="col-auto">
-      <a href="{% url 'students:profile_edit' %}" class="btn btn-primary" id="edit-profile-btn">
-        <i class="bi bi-pencil-square me-1"></i>Create / Edit Profile
+      <a href="{% url 'students:profile_edit' %}" class="btn btn-outline-primary" id="edit-profile-btn">
+        <i class="bi bi-pencil-square me-1"></i>Edit Profile
+      </a>
+    </div>
+    <div class="col-auto">
+      <a href="{% url 'cases:submit' %}" class="btn btn-primary" id="submit-request-btn">
+        <i class="bi bi-send me-1"></i>Submit Support Request
+      </a>
+    </div>
+    <div class="col-auto">
+      <a href="{% url 'cases:my_support_requests' %}" class="btn btn-outline-secondary" id="my-requests-btn">
+        <i class="bi bi-inbox me-1"></i>My Support Requests
       </a>
     </div>
   </div>

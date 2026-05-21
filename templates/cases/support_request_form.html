@@ -1,0 +1,99 @@
+{% extends "base/base.html" %}
+
+{% block title %}Submit Support Request — UniCareFlow{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Page header -->
+  <div class="ucf-page-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+    <div>
+      <h1><i class="bi bi-send-fill me-2 text-primary"></i>Submit Support Request</h1>
+      <p class="text-muted mb-0">Describe your situation and we will connect you with the right support.</p>
+    </div>
+    <a href="{% url 'dashboard:student_dashboard' %}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i>Back to Dashboard
+    </a>
+  </div>
+
+  <div class="row mt-4">
+    <div class="col-lg-8">
+      <div class="ucf-card">
+
+        <form method="post" id="support-request-form" novalidate>
+          {% csrf_token %}
+
+          <!-- Request type -->
+          <div class="mb-3">
+            <label for="{{ form.request_type.id_for_label }}" class="form-label fw-semibold">
+              {{ form.request_type.label }} <span class="text-danger">*</span>
+            </label>
+            {{ form.request_type }}
+            {% if form.request_type.help_text %}
+              <div class="form-text">{{ form.request_type.help_text }}</div>
+            {% endif %}
+            {% for error in form.request_type.errors %}
+              <div class="text-danger small mt-1">{{ error }}</div>
+            {% endfor %}
+          </div>
+
+          <!-- Subject -->
+          <div class="mb-3">
+            <label for="{{ form.subject.id_for_label }}" class="form-label fw-semibold">
+              {{ form.subject.label }} <span class="text-danger">*</span>
+            </label>
+            {{ form.subject }}
+            {% if form.subject.help_text %}
+              <div class="form-text">{{ form.subject.help_text }}</div>
+            {% endif %}
+            {% for error in form.subject.errors %}
+              <div class="text-danger small mt-1">{{ error }}</div>
+            {% endfor %}
+          </div>
+
+          <!-- Description -->
+          <div class="mb-4">
+            <label for="{{ form.description.id_for_label }}" class="form-label fw-semibold">
+              {{ form.description.label }} <span class="text-danger">*</span>
+            </label>
+            {{ form.description }}
+            {% if form.description.help_text %}
+              <div class="form-text">{{ form.description.help_text }}</div>
+            {% endif %}
+            {% for error in form.description.errors %}
+              <div class="text-danger small mt-1">{{ error }}</div>
+            {% endfor %}
+          </div>
+
+          <!-- Submit -->
+          <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary fw-semibold" id="submit-request-btn">
+              <i class="bi bi-send me-1"></i>Submit Request
+            </button>
+            <a href="{% url 'dashboard:student_dashboard' %}" class="btn btn-outline-secondary">
+              Cancel
+            </a>
+          </div>
+
+        </form>
+      </div>
+    </div>
+
+    <!-- Tips sidebar -->
+    <div class="col-lg-4 mt-4 mt-lg-0">
+      <div class="ucf-card bg-ucf-light">
+        <h6 class="fw-semibold text-primary mb-3">
+          <i class="bi bi-lightbulb me-2"></i>Tips for a good request
+        </h6>
+        <ul class="small text-muted ps-3">
+          <li class="mb-2">Choose the request type that best fits your situation.</li>
+          <li class="mb-2">Use a clear, specific subject line.</li>
+          <li class="mb-2">Include relevant dates and context in your description.</li>
+          <li class="mb-2">Mention any steps you have already taken.</li>
+        </ul>
+      </div>
+    </div>
+
+  </div>
+</div>
+{% endblock %}
