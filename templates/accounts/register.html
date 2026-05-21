@@ -1,0 +1,152 @@
+{% extends "base/base.html" %}
+
+{% block title %}Register — UniCareFlow{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+  <div class="ucf-form-card" style="max-width: 600px;">
+
+    <!-- Header -->
+    <div class="text-center mb-4">
+      <i class="bi bi-person-plus-fill text-primary" style="font-size: 2rem;"></i>
+      <h1 class="h4 mt-2 fw-bold">Create an Account</h1>
+      <p class="text-muted small">Fill in your details to register with UniCareFlow</p>
+    </div>
+
+    <!-- Registration form -->
+    <form method="post" id="register-form" novalidate>
+      {% csrf_token %}
+
+      <!-- First name + Last name (side by side) -->
+      <div class="row g-3 mb-3">
+        <div class="col-sm-6">
+          <label for="id_first_name" class="form-label">First Name</label>
+          <input
+            type="text"
+            name="first_name"
+            id="id_first_name"
+            class="form-control {% if form.first_name.errors %}is-invalid{% endif %}"
+            value="{{ form.first_name.value|default:'' }}"
+            placeholder="First name"
+          />
+          {% for error in form.first_name.errors %}
+            <div class="invalid-feedback">{{ error }}</div>
+          {% endfor %}
+        </div>
+        <div class="col-sm-6">
+          <label for="id_last_name" class="form-label">Last Name</label>
+          <input
+            type="text"
+            name="last_name"
+            id="id_last_name"
+            class="form-control {% if form.last_name.errors %}is-invalid{% endif %}"
+            value="{{ form.last_name.value|default:'' }}"
+            placeholder="Last name"
+          />
+          {% for error in form.last_name.errors %}
+            <div class="invalid-feedback">{{ error }}</div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Username -->
+      <div class="mb-3">
+        <label for="id_username" class="form-label">Username <span class="text-danger">*</span></label>
+        <input
+          type="text"
+          name="username"
+          id="id_username"
+          class="form-control {% if form.username.errors %}is-invalid{% endif %}"
+          value="{{ form.username.value|default:'' }}"
+          placeholder="Choose a username"
+          required autofocus
+        />
+        {% for error in form.username.errors %}
+          <div class="invalid-feedback">{{ error }}</div>
+        {% endfor %}
+      </div>
+
+      <!-- Email -->
+      <div class="mb-3">
+        <label for="id_email" class="form-label">Email Address</label>
+        <input
+          type="email"
+          name="email"
+          id="id_email"
+          class="form-control {% if form.email.errors %}is-invalid{% endif %}"
+          value="{{ form.email.value|default:'' }}"
+          placeholder="you@example.com"
+        />
+        {% for error in form.email.errors %}
+          <div class="invalid-feedback">{{ error }}</div>
+        {% endfor %}
+      </div>
+
+      <!-- Role -->
+      <div class="mb-3">
+        <label for="id_role" class="form-label">Role <span class="text-danger">*</span></label>
+        <select name="role" id="id_role"
+                class="form-select {% if form.role.errors %}is-invalid{% endif %}">
+          {% for value, label in form.fields.role.choices %}
+            <option value="{{ value }}"
+              {% if form.role.value == value %}selected{% endif %}>
+              {{ label }}
+            </option>
+          {% endfor %}
+        </select>
+        {% for error in form.role.errors %}
+          <div class="invalid-feedback">{{ error }}</div>
+        {% endfor %}
+        <div class="form-text">Select the role that matches your position.</div>
+      </div>
+
+      <!-- Password -->
+      <div class="mb-3">
+        <label for="id_password1" class="form-label">Password <span class="text-danger">*</span></label>
+        <input
+          type="password"
+          name="password1"
+          id="id_password1"
+          class="form-control {% if form.password1.errors %}is-invalid{% endif %}"
+          placeholder="Choose a password"
+          required
+        />
+        {% for error in form.password1.errors %}
+          <div class="invalid-feedback">{{ error }}</div>
+        {% endfor %}
+      </div>
+
+      <!-- Confirm Password -->
+      <div class="mb-4">
+        <label for="id_password2" class="form-label">Confirm Password <span class="text-danger">*</span></label>
+        <input
+          type="password"
+          name="password2"
+          id="id_password2"
+          class="form-control {% if form.password2.errors %}is-invalid{% endif %}"
+          placeholder="Repeat your password"
+          required
+        />
+        {% for error in form.password2.errors %}
+          <div class="invalid-feedback">{{ error }}</div>
+        {% endfor %}
+      </div>
+
+      <!-- Submit -->
+      <div class="d-grid">
+        <button type="submit" class="btn btn-primary fw-semibold" id="register-btn">
+          <i class="bi bi-person-check me-2"></i>Create Account
+        </button>
+      </div>
+    </form>
+
+    <!-- Login link -->
+    <hr class="my-4" />
+    <p class="text-center text-muted small mb-0">
+      Already have an account?
+      <a href="{% url 'accounts:login' %}" class="fw-semibold">Login here</a>
+    </p>
+
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "base/base.html" %}
+
+{% block title %}Support Officer Dashboard — UniCareFlow{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <div class="ucf-page-header d-flex align-items-center justify-content-between">
+    <div>
+      <h1><i class="bi bi-people-fill me-2 text-primary"></i>Support Officer Dashboard</h1>
+      <p class="text-muted mb-0">Welcome, {{ user.get_full_name|default:user.username }}</p>
+    </div>
+    <span class="badge bg-info px-3 py-2" style="font-size: 0.85rem;">Support Officer</span>
+  </div>
+
+  <div class="row g-4 mt-1">
+    <div class="col-sm-6 col-lg-3">
+      <div class="ucf-stat-card">
+        <div class="stat-number">0</div>
+        <div class="stat-label">Pending Requests</div>
+      </div>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <div class="ucf-stat-card" style="border-left-color: #0ea5e9;">
+        <div class="stat-number" style="color: #0ea5e9;">0</div>
+        <div class="stat-label">Active Cases</div>
+      </div>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <div class="ucf-stat-card" style="border-left-color: #16a34a;">
+        <div class="stat-number" style="color: #16a34a;">0</div>
+        <div class="stat-label">Assigned Today</div>
+      </div>
+    </div>
+    <div class="col-sm-6 col-lg-3">
+      <div class="ucf-stat-card" style="border-left-color: #d97706;">
+        <div class="stat-number" style="color: #d97706;">0</div>
+        <div class="stat-label">Unassigned Requests</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="alert alert-info mt-4">
+    <i class="bi bi-info-circle me-2"></i>
+    <strong>Coming soon:</strong> Review incoming requests, assign cases to advisors, and track case status.
+  </div>
+
+</div>
+{% endblock %}
