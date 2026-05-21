@@ -2,8 +2,8 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import get_object_or_404, redirect, render
 
-from .forms import AccommodationRequestForm
-from .models import AccommodationRequest
+from .forms import AccommodationRequestForm, ApprovalRecordForm
+from .models import AccommodationRequest, ApprovalRecord
 
 
 # ----------------------------------------------------------------
@@ -56,10 +56,10 @@ def my_accommodation_requests_view(request):
 def accommodation_request_detail_view(request, pk):
     """
     Shows details of a single accommodation request.
+    Also shows the approval record if one exists.
     - Student: own requests only.
-    - Reviewer: all requests.
-    - Admin: all requests.
-    - Support Officer / Advisor: no access at this stage.
+    - Reviewer / Admin: all requests.
+    - Support Officer / Advisor: no access.
     """
     accommodation_request = get_object_or_404(AccommodationRequest, pk=pk)
 
@@ -73,8 +73,15 @@ def accommodation_request_detail_view(request, pk):
         messages.warning(request, 'You do not have permission to access this page.')
         return redirect('accounts:login')
 
+    # Try to get approval record if one exists
+    try:
+        approval_record = accommodation_request.approval_record
+    except ApprovalRecord.DoesNotExist:
+        approval_record = None
+
     return render(request, 'accommodations/accommodation_detail.html', {
-        'accommodation_request': accommodation_request
+        'accommodation_request': accommodation_request,
+        'approval_record':       approval_record,
     })
 
 
@@ -91,4 +98,61 @@ def all_accommodation_requests_view(request):
     accommodation_requests = AccommodationRequest.objects.all()
     return render(request, 'accommodations/all_accommodations.html', {
         'accommodation_requests': accommodation_requests
+    })
+
+
+# ----------------------------------------------------------------
+# Review accommodation request (Reviewer / Admin only)
+# ----------------------------------------------------------------
+@login_required
+def review_accommodation_request_view(request, pk):
+    """
+    Allows a Reviewer or Admin to approve or reject an accommodation request.
+    Creates an ApprovalRecord and updates the AccommodationRequest status.
+    """
+    if not (request.user.is_reviewer or request.user.is_admin_role):
+        messages.warning(request, 'You do not have permission to access this page.')
+        return redirect('accounts:login')
+
+    accommodation_request = get_object_or_404(AccommodationRequest, pk=pk)
+
+    # Check if already reviewed
+    try:
+        accommodation_request.approval_record
+        messages.warning(request, 'This accommodation request has already been reviewed.')
+        return redirect('accommodations:accommodation_detail', pk=pk)
+    except ApprovalRecord.DoesNotExist:
+        pass  # not yet reviewed — proceed
+
+    # Check if status is already final
+    if not accommodation_request.can_be_reviewed():
+        messages.warning(request, 'This accommodation request has already been reviewed.')
+        return redirect('accommodations:accommodation_detail', pk=pk)
+
+    if request.method == 'POST':
+        form = ApprovalRecordForm(request.POST)
+        if form.is_valid():
+            approval = form.save(commit=False)
+            approval.accommodation_request = accommodation_request
+            approval.reviewed_by           = request.user
+            approval.save()
+
+            # Update the accommodation request status to match the decision
+            accommodation_request.status = approval.decision  # 'APPROVED' or 'REJECTED'
+            accommodation_request.save()
+
+            if approval.decision == ApprovalRecord.Decision.APPROVED:
+                messages.success(request, 'Accommodation request approved successfully!')
+            else:
+                messages.success(request, 'Accommodation request rejected successfully!')
+
+            return redirect('accommodations:accommodation_detail', pk=pk)
+        else:
+            messages.error(request, 'Please correct the errors below.')
+    else:
+        form = ApprovalRecordForm()
+
+    return render(request, 'accommodations/review_accommodation.html', {
+        'form':                  form,
+        'accommodation_request': accommodation_request,
     })
