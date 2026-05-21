@@ -10,4 +10,7 @@ urlpatterns = [
 
     # Dashboards: /dashboard/student/, /dashboard/officer/, etc.
     path('dashboard/', include('dashboard.urls')),
+
+    # Student profiles: /students/profile/, /students/profile/edit/
+    path('students/', include('students.urls')),
 ]

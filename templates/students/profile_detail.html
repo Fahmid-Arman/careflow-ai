@@ -1,0 +1,78 @@
+{% extends "base/base.html" %}
+
+{% block title %}My Profile — UniCareFlow{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+
+  <!-- Page header -->
+  <div class="ucf-page-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+    <div>
+      <h1><i class="bi bi-person-vcard-fill me-2 text-primary"></i>My Student Profile</h1>
+      <p class="text-muted mb-0">Your registered details in the UniCareFlow system</p>
+    </div>
+    <a href="{% url 'students:profile_edit' %}" class="btn btn-primary" id="edit-profile-btn">
+      <i class="bi bi-pencil-square me-1"></i>Edit Profile
+    </a>
+  </div>
+
+  <!-- Profile card -->
+  <div class="row mt-4">
+    <div class="col-lg-8">
+      <div class="ucf-card">
+
+        <!-- Identity section -->
+        <h5 class="fw-semibold mb-3 text-primary">
+          <i class="bi bi-person me-2"></i>Personal Information
+        </h5>
+        <dl class="row mb-4">
+          <dt class="col-sm-4 text-muted">Full Name</dt>
+          <dd class="col-sm-8">{{ profile.user.get_full_name|default:"—" }}</dd>
+
+          <dt class="col-sm-4 text-muted">Username</dt>
+          <dd class="col-sm-8">{{ profile.user.username }}</dd>
+
+          <dt class="col-sm-4 text-muted">Email Address</dt>
+          <dd class="col-sm-8">{{ profile.user.email|default:"—" }}</dd>
+
+          <dt class="col-sm-4 text-muted">Phone Number</dt>
+          <dd class="col-sm-8">{{ profile.phone_number|default:"—" }}</dd>
+
+          <dt class="col-sm-4 text-muted">Emergency Contact</dt>
+          <dd class="col-sm-8">{{ profile.emergency_contact|default:"—" }}</dd>
+
+          <dt class="col-sm-4 text-muted">Address</dt>
+          <dd class="col-sm-8">{{ profile.address|default:"—" }}</dd>
+        </dl>
+
+        <hr />
+
+        <!-- Academic section -->
+        <h5 class="fw-semibold mb-3 text-primary">
+          <i class="bi bi-mortarboard me-2"></i>Academic Information
+        </h5>
+        <dl class="row">
+          <dt class="col-sm-4 text-muted">Student ID</dt>
+          <dd class="col-sm-8">
+            <span class="badge bg-primary fs-6 px-3 py-1">{{ profile.student_id }}</span>
+          </dd>
+
+          <dt class="col-sm-4 text-muted">Department</dt>
+          <dd class="col-sm-8">{{ profile.department }}</dd>
+
+          <dt class="col-sm-4 text-muted">Year of Study</dt>
+          <dd class="col-sm-8">Year {{ profile.year_of_study }}</dd>
+        </dl>
+
+        <hr />
+        <p class="text-muted small mb-0">
+          Profile created: {{ profile.created_at|date:"N j, Y" }} &nbsp;|&nbsp;
+          Last updated: {{ profile.updated_at|date:"N j, Y" }}
+        </p>
+
+      </div><!-- /.ucf-card -->
+    </div><!-- /.col -->
+  </div><!-- /.row -->
+
+</div>
+{% endblock %}
