@@ -16,4 +16,7 @@ urlpatterns = [
 
     # Support requests: /cases/submit/, /cases/my-requests/, etc.
     path('cases/', include('cases.urls')),
+
+    # Appointments: /appointments/my-appointments/, etc.
+    path('appointments/', include('appointments.urls')),
 ]
