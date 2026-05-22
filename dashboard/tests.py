@@ -279,3 +279,41 @@ class AdminDashboardTests(TestCase):
     def test_unauthenticated_user_is_redirected(self):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 302)
+
+
+# ============================================================
+# Demo Data Command Tests
+# ============================================================
+
+from django.core.management import call_command
+from students.models import StudentProfile
+from accommodations.models import ApprovalRecord
+from audit.models import AuditLog
+
+class DemoDataCommandTests(TestCase):
+    def test_seed_demo_data_command(self):
+        # Initial run
+        call_command('seed_demo_data')
+
+        # Verify users
+        self.assertTrue(User.objects.filter(username='student_demo', role=User.Role.STUDENT).exists())
+        self.assertTrue(User.objects.filter(username='officer_demo', role=User.Role.SUPPORT_OFFICER).exists())
+        self.assertTrue(User.objects.filter(username='advisor_demo', role=User.Role.ADVISOR).exists())
+        self.assertTrue(User.objects.filter(username='reviewer_demo', role=User.Role.REVIEWER).exists())
+        self.assertTrue(User.objects.filter(username='admin_demo', role=User.Role.ADMIN).exists())
+
+        # Verify data
+        student = User.objects.get(username='student_demo')
+        self.assertTrue(StudentProfile.objects.filter(user=student).exists())
+        self.assertGreaterEqual(SupportRequest.objects.filter(student=student).count(), 1)
+        self.assertGreaterEqual(CaseAssignment.objects.count(), 1)
+        self.assertGreaterEqual(Appointment.objects.count(), 1)
+        self.assertGreaterEqual(AccommodationRequest.objects.filter(student=student).count(), 1)
+        self.assertGreaterEqual(ApprovalRecord.objects.count(), 1)
+        self.assertGreaterEqual(AuditLog.objects.filter(action='DEMO_DATA_CREATED').count(), 1)
+
+        # Ensure idempotency (running twice shouldn't crash or duplicate significantly)
+        users_count_before = User.objects.count()
+        call_command('seed_demo_data')
+        self.assertEqual(User.objects.count(), users_count_before)
+

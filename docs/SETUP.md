@@ -133,7 +133,19 @@ Admin panel: [http://127.0.0.1:8000/admin/](http://127.0.0.1:8000/admin/)
 
 ---
 
-### Step 9 — Run the test suite
+### Step 9 — Seed Demo Data (Optional)
+
+To instantly generate demo users and sample workflow data for local testing, run:
+
+```bash
+python manage.py seed_demo_data
+```
+
+This creates 5 demo users (`student_demo`, `officer_demo`, `advisor_demo`, `reviewer_demo`, `admin_demo`) with the password `DemoPass123!`.
+
+---
+
+### Step 10 — Run the test suite
 
 To run all tests:
 ```bash

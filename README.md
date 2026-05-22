@@ -166,10 +166,23 @@ python manage.py runserver
 
 ## 👥 Demo Users
 
-Users can be created manually through the `/accounts/register/` page.
-After registration, an Admin can set the `role` field via `/admin/`.
+You can generate sample users and workflow data instantly for local testing:
 
-> Demo seed script is planned for a future commit.
+```bash
+python manage.py seed_demo_data
+```
+
+This will create the following accounts (password for all is `DemoPass123!`):
+
+| Role | Username |
+|---|---|
+| Student | `student_demo` |
+| Support Officer | `officer_demo` |
+| Advisor | `advisor_demo` |
+| Reviewer | `reviewer_demo` |
+| Admin | `admin_demo` |
+
+Alternatively, users can be created manually through the `/accounts/register/` page, and an Admin can set their roles via `/admin/`.
 
 ---
 
