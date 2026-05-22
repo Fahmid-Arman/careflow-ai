@@ -24,9 +24,8 @@ class Command(BaseCommand):
             'first_name': 'Student',
             'last_name': 'Demo'
         })
-        if created:
-            student_demo.set_password(password)
-            student_demo.save()
+        student_demo.set_password(password)
+        student_demo.save()
 
         officer_demo, created = User.objects.get_or_create(username='officer_demo', defaults={
             'email': 'officer.demo@unicareflow.local',
@@ -34,9 +33,8 @@ class Command(BaseCommand):
             'first_name': 'Officer',
             'last_name': 'Demo'
         })
-        if created:
-            officer_demo.set_password(password)
-            officer_demo.save()
+        officer_demo.set_password(password)
+        officer_demo.save()
 
         advisor_demo, created = User.objects.get_or_create(username='advisor_demo', defaults={
             'email': 'advisor.demo@unicareflow.local',
@@ -44,9 +42,8 @@ class Command(BaseCommand):
             'first_name': 'Advisor',
             'last_name': 'Demo'
         })
-        if created:
-            advisor_demo.set_password(password)
-            advisor_demo.save()
+        advisor_demo.set_password(password)
+        advisor_demo.save()
 
         reviewer_demo, created = User.objects.get_or_create(username='reviewer_demo', defaults={
             'email': 'reviewer.demo@unicareflow.local',
@@ -54,9 +51,8 @@ class Command(BaseCommand):
             'first_name': 'Reviewer',
             'last_name': 'Demo'
         })
-        if created:
-            reviewer_demo.set_password(password)
-            reviewer_demo.save()
+        reviewer_demo.set_password(password)
+        reviewer_demo.save()
 
         admin_demo, created = User.objects.get_or_create(username='admin_demo', defaults={
             'email': 'admin.demo@unicareflow.local',
@@ -66,9 +62,8 @@ class Command(BaseCommand):
             'is_staff': True,
             'is_superuser': True
         })
-        if created:
-            admin_demo.set_password(password)
-            admin_demo.save()
+        admin_demo.set_password(password)
+        admin_demo.save()
 
         self.stdout.write('Demo users created/verified.')
 

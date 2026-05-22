@@ -238,7 +238,9 @@ The project uses a fully relational schema with Django ORM:
 
 ## 📸 Screenshots
 
-> Screenshots will be added after full UI walkthrough is captured.
+Screenshots of the UI and workflows are available in the [`screenshots/`](screenshots/) directory.
+
+See [`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md) for a guide on capturing the full workflow.
 
 ---
 
