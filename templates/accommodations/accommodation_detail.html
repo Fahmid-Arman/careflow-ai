@@ -65,13 +65,44 @@
         </dl>
 
       </div>
+
+      <!-- Approval record section (shown if a decision has been made) -->
+      {% if approval_record %}
+        <div class="ucf-card mt-4">
+          <h6 class="fw-semibold text-primary mb-3">
+            <i class="bi bi-check2-shield me-2"></i>Reviewer Decision
+          </h6>
+          <dl class="row mb-0">
+            <dt class="col-sm-4 text-muted">Decision</dt>
+            <dd class="col-sm-8">
+              {% if approval_record.decision == 'APPROVED' %}
+                <span class="badge badge-resolved">Approved</span>
+              {% else %}
+                <span class="badge badge-closed">Rejected</span>
+              {% endif %}
+            </dd>
+
+            <dt class="col-sm-4 text-muted">Reviewed By</dt>
+            <dd class="col-sm-8">
+              {{ approval_record.reviewed_by.get_full_name|default:approval_record.reviewed_by.username }}
+            </dd>
+
+            <dt class="col-sm-4 text-muted">Decision Note</dt>
+            <dd class="col-sm-8" style="white-space: pre-line;">{{ approval_record.decision_note }}</dd>
+
+            <dt class="col-sm-4 text-muted">Decided On</dt>
+            <dd class="col-sm-8">{{ approval_record.decided_at|date:"N j, Y, g:i a" }}</dd>
+          </dl>
+        </div>
+      {% endif %}
+
     </div>
 
     <!-- Sidebar -->
     <div class="col-lg-4">
       <div class="ucf-card">
         <h6 class="fw-semibold mb-3">Status</h6>
-        <p class="text-muted small mb-0">
+        <p class="text-muted small mb-3">
           {% if accommodation_request.status == 'SUBMITTED' %}
             Your request has been received and is awaiting review.
           {% elif accommodation_request.status == 'UNDER_REVIEW' %}
@@ -82,6 +113,18 @@
             Your accommodation request has been rejected.
           {% endif %}
         </p>
+
+        <!-- Review button for Reviewer/Admin when request is still open -->
+        {% if not approval_record %}
+          {% if user.is_reviewer or user.is_admin_role %}
+            {% if accommodation_request.can_be_reviewed %}
+              <a href="{% url 'accommodations:review_accommodation' accommodation_request.pk %}"
+                 class="btn btn-primary w-100" id="review-btn">
+                <i class="bi bi-clipboard2-check me-1"></i>Review This Request
+              </a>
+            {% endif %}
+          {% endif %}
+        {% endif %}
       </div>
     </div>
 

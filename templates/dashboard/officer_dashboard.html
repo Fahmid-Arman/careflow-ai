@@ -27,38 +27,76 @@
     </div>
   </div>
 
-  <!-- Stat cards (placeholders) -->
+  <!-- Stat cards -->
   <div class="row g-4 mt-1">
     <div class="col-sm-6 col-lg-3">
       <div class="ucf-stat-card">
-        <div class="stat-number">0</div>
+        <div class="stat-number">{{ pending_support_requests_count }}</div>
         <div class="stat-label">Pending Requests</div>
       </div>
     </div>
     <div class="col-sm-6 col-lg-3">
       <div class="ucf-stat-card" style="border-left-color: #0ea5e9;">
-        <div class="stat-number" style="color: #0ea5e9;">0</div>
+        <div class="stat-number" style="color: #0ea5e9;">{{ in_progress_support_requests_count }}</div>
         <div class="stat-label">Active Cases</div>
       </div>
     </div>
     <div class="col-sm-6 col-lg-3">
       <div class="ucf-stat-card" style="border-left-color: #16a34a;">
-        <div class="stat-number" style="color: #16a34a;">0</div>
-        <div class="stat-label">Assigned Today</div>
+        <div class="stat-number" style="color: #16a34a;">{{ resolved_support_requests_count }}</div>
+        <div class="stat-label">Resolved</div>
       </div>
     </div>
     <div class="col-sm-6 col-lg-3">
       <div class="ucf-stat-card" style="border-left-color: #d97706;">
-        <div class="stat-number" style="color: #d97706;">0</div>
-        <div class="stat-label">Unassigned Requests</div>
+        <div class="stat-number" style="color: #d97706;">{{ total_case_assignments_count }}</div>
+        <div class="stat-label">Total Assignments</div>
       </div>
     </div>
   </div>
 
-  <div class="alert alert-info mt-4">
-    <i class="bi bi-info-circle me-2"></i>
-    <strong>Coming soon:</strong> Review incoming requests, assign cases to advisors, and track case status.
-  </div>
+  <!-- Recent support requests -->
+  {% if recent_support_requests %}
+    <div class="ucf-card mt-4">
+      <h6 class="fw-semibold text-primary mb-3">
+        <i class="bi bi-clock-history me-2"></i>Recent Support Requests
+      </h6>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0">
+          <thead>
+            <tr>
+              <th>Student</th>
+              <th>Subject</th>
+              <th>Status</th>
+              <th>Submitted</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sr in recent_support_requests %}
+              <tr>
+                <td>{{ sr.student.get_full_name|default:sr.student.username }}</td>
+                <td>{{ sr.subject }}</td>
+                <td>
+                  {% if sr.status == 'PENDING' %}<span class="badge badge-pending">Pending</span>
+                  {% elif sr.status == 'IN_PROGRESS' %}<span class="badge badge-progress">In Progress</span>
+                  {% elif sr.status == 'RESOLVED' %}<span class="badge badge-resolved">Resolved</span>
+                  {% else %}<span class="badge badge-closed">Closed</span>{% endif %}
+                </td>
+                <td class="text-muted small">{{ sr.created_at|date:"N j, Y" }}</td>
+                <td>
+                  <a href="{% url 'cases:detail' sr.pk %}" class="btn btn-sm btn-outline-primary">View</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-2">
+        <a href="{% url 'cases:all_requests' %}" class="small text-primary">View all requests →</a>
+      </div>
+    </div>
+  {% endif %}
 
 </div>
 {% endblock %}
