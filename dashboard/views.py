@@ -26,6 +26,24 @@ def _redirect_wrong_role(request):
 
 
 # ----------------------------------------------------------------
+# Home redirect view
+# ----------------------------------------------------------------
+def home_redirect_view(request):
+    """Redirects the root URL to the appropriate dashboard or login page."""
+    if not request.user.is_authenticated:
+        return redirect('accounts:login')
+        
+    role_to_url = {
+        User.Role.STUDENT:         'dashboard:student_dashboard',
+        User.Role.SUPPORT_OFFICER: 'dashboard:officer_dashboard',
+        User.Role.ADVISOR:         'dashboard:advisor_dashboard',
+        User.Role.REVIEWER:        'dashboard:reviewer_dashboard',
+        User.Role.ADMIN:           'dashboard:admin_dashboard',
+    }
+    return redirect(role_to_url.get(request.user.role, 'accounts:login'))
+
+
+# ----------------------------------------------------------------
 # Student dashboard
 # ----------------------------------------------------------------
 @login_required

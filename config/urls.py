@@ -1,7 +1,12 @@
 from django.contrib import admin
 from django.urls import path, include
 
+from dashboard.views import home_redirect_view
+
 urlpatterns = [
+    # Home redirect
+    path('', home_redirect_view, name='home'),
+
     # Django built-in admin panel
     path('admin/', admin.site.urls),
 

@@ -317,3 +317,48 @@ class DemoDataCommandTests(TestCase):
         call_command('seed_demo_data')
         self.assertEqual(User.objects.count(), users_count_before)
 
+
+# ============================================================
+# Home Redirect View Tests
+# ============================================================
+class HomeRedirectViewTests(TestCase):
+    
+    def setUp(self):
+        self.client = Client()
+        self.url = reverse('home')
+        
+    def test_unauthenticated_user_redirects_to_login(self):
+        response = self.client.get(self.url)
+        self.assertRedirects(response, reverse('accounts:login'))
+        
+    def test_student_redirects_to_student_dashboard(self):
+        user = make_user('home_student', User.Role.STUDENT)
+        self.client.force_login(user)
+        response = self.client.get(self.url)
+        self.assertRedirects(response, reverse('dashboard:student_dashboard'))
+        
+    def test_officer_redirects_to_officer_dashboard(self):
+        user = make_user('home_officer', User.Role.SUPPORT_OFFICER)
+        self.client.force_login(user)
+        response = self.client.get(self.url)
+        self.assertRedirects(response, reverse('dashboard:officer_dashboard'))
+        
+    def test_advisor_redirects_to_advisor_dashboard(self):
+        user = make_user('home_advisor', User.Role.ADVISOR)
+        self.client.force_login(user)
+        response = self.client.get(self.url)
+        self.assertRedirects(response, reverse('dashboard:advisor_dashboard'))
+        
+    def test_reviewer_redirects_to_reviewer_dashboard(self):
+        user = make_user('home_reviewer', User.Role.REVIEWER)
+        self.client.force_login(user)
+        response = self.client.get(self.url)
+        self.assertRedirects(response, reverse('dashboard:reviewer_dashboard'))
+        
+    def test_admin_redirects_to_admin_dashboard(self):
+        user = make_user('home_admin', User.Role.ADMIN)
+        self.client.force_login(user)
+        response = self.client.get(self.url)
+        self.assertRedirects(response, reverse('dashboard:admin_dashboard'))
+
+
