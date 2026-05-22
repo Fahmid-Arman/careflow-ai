@@ -6,6 +6,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from cases.models import CaseAssignment
 from .forms import AppointmentForm
 from .models import Appointment
+from audit.utils import log_action
 
 
 # ----------------------------------------------------------------
@@ -46,6 +47,15 @@ def schedule_appointment_view(request, case_assignment_pk):
                     messages.error(request, str(e))
             else:
                 appointment.save()
+                log_action(
+                    actor=request.user,
+                    action='APPOINTMENT_SCHEDULED',
+                    target=appointment,
+                    description=(
+                        f'Advisor {request.user.username} scheduled appointment '
+                        f'for {appointment.student.username} on {appointment.scheduled_date}'
+                    ),
+                )
                 messages.success(request, 'Appointment scheduled successfully!')
                 return redirect('appointments:appointment_detail', pk=appointment.pk)
         else:

@@ -30,6 +30,11 @@
         <i class="bi bi-clipboard2-check me-1"></i>View All Accommodation Requests
       </a>
     </div>
+    <div class="col-auto">
+      <a href="{% url 'audit:audit_log_list' %}" class="btn btn-outline-secondary" id="admin-audit-logs-btn">
+        <i class="bi bi-journal-text me-1"></i>View Audit Logs
+      </a>
+    </div>
   </div>
 
   <!-- Stat cards (placeholders) -->
@@ -58,11 +63,6 @@
         <div class="stat-label">Audit Log Entries</div>
       </div>
     </div>
-  </div>
-
-  <div class="alert alert-info mt-4">
-    <i class="bi bi-info-circle me-2"></i>
-    <strong>Coming soon:</strong> Full system overview, audit logs, user management, and reports.
   </div>
 
 </div>

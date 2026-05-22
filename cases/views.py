@@ -4,6 +4,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from .forms import CaseAssignmentForm, SupportRequestForm
 from .models import CaseAssignment, SupportRequest
+from audit.utils import log_action
 
 
 # ----------------------------------------------------------------
@@ -21,6 +22,15 @@ def submit_support_request_view(request):
             support_request = form.save(commit=False)
             support_request.student = request.user
             support_request.save()
+            log_action(
+                actor=request.user,
+                action='SUPPORT_REQUEST_SUBMITTED',
+                target=support_request,
+                description=(
+                    f'Student {request.user.username} submitted support request: '
+                    f'{support_request.subject}'
+                ),
+            )
             messages.success(request, 'Support request submitted successfully!')
             return redirect('cases:my_support_requests')
         else:
@@ -139,6 +149,16 @@ def assign_case_view(request, pk):
             # Update the support request status
             support_request.status = SupportRequest.Status.IN_PROGRESS
             support_request.save()
+
+            log_action(
+                actor=request.user,
+                action='CASE_ASSIGNED',
+                target=assignment,
+                description=(
+                    f'Case #{support_request.pk} assigned to '
+                    f'{assignment.assigned_to.username} by {request.user.username}'
+                ),
+            )
 
             advisor_name = (
                 assignment.assigned_to.get_full_name()

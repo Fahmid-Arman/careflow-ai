@@ -4,6 +4,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from .forms import AccommodationRequestForm, ApprovalRecordForm
 from .models import AccommodationRequest, ApprovalRecord
+from audit.utils import log_action
 
 
 # ----------------------------------------------------------------
@@ -23,6 +24,15 @@ def submit_accommodation_request_view(request):
             accommodation_request.student = request.user
             accommodation_request.status  = AccommodationRequest.Status.SUBMITTED
             accommodation_request.save()
+            log_action(
+                actor=request.user,
+                action='ACCOMMODATION_REQUEST_SUBMITTED',
+                target=accommodation_request,
+                description=(
+                    f'Student {request.user.username} submitted '
+                    f'{accommodation_request.get_accommodation_type_display()} request'
+                ),
+            )
             messages.success(request, 'Accommodation request submitted successfully!')
             return redirect('accommodations:my_accommodations')
         else:
@@ -140,6 +150,21 @@ def review_accommodation_request_view(request, pk):
             # Update the accommodation request status to match the decision
             accommodation_request.status = approval.decision  # 'APPROVED' or 'REJECTED'
             accommodation_request.save()
+
+            action_name = (
+                'ACCOMMODATION_REQUEST_APPROVED'
+                if approval.decision == ApprovalRecord.Decision.APPROVED
+                else 'ACCOMMODATION_REQUEST_REJECTED'
+            )
+            log_action(
+                actor=request.user,
+                action=action_name,
+                target=accommodation_request,
+                description=(
+                    f'{request.user.username} {approval.decision.lower()} '
+                    f'accommodation request #{accommodation_request.pk}'
+                ),
+            )
 
             if approval.decision == ApprovalRecord.Decision.APPROVED:
                 messages.success(request, 'Accommodation request approved successfully!')

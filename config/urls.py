@@ -22,4 +22,7 @@ urlpatterns = [
 
     # Accommodation requests: /accommodations/submit/, etc.
     path('accommodations/', include('accommodations.urls')),
+
+    # Audit logs: /audit/logs/, etc.
+    path('audit/', include('audit.urls')),
 ]
