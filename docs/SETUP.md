@@ -147,7 +147,7 @@ python manage.py test accounts --verbosity=2
 
 Expected result:
 ```
-Ran 9 tests in X.XXs
+Ran 202 tests in X.XXs
 OK
 ```
 
@@ -187,5 +187,5 @@ UniCareFlow/
 
 ---
 
-*Last updated: 2026-05-21*
+*Last updated: 2026-05-22*
 *UniCareFlow — Student Support and Accommodation Management System*
