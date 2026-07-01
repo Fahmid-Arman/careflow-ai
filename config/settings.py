@@ -44,6 +44,9 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
 
+    # Third-party apps
+    'rest_framework',
+
     # UniCareFlow apps
     # NOTE: 'accounts' will contain the custom User model.
     # AUTH_USER_MODEL will be set here once the custom User model is created.
@@ -54,6 +57,9 @@ INSTALLED_APPS = [
     'accommodations',
     'audit',
     'dashboard',
+
+    # API layer (Django REST Framework)
+    'api',
 ]
 
 MIDDLEWARE = [
@@ -175,3 +181,29 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 LOGIN_URL = 'accounts:login'
 LOGIN_REDIRECT_URL = 'dashboard:student_dashboard'
 LOGOUT_REDIRECT_URL = 'accounts:login'
+
+
+# ---------------------------------------------------------------------------
+# Django REST Framework
+# ---------------------------------------------------------------------------
+# Always render JSON. The browsable API is a development-only convenience,
+# so it is enabled only when DEBUG is True.
+REST_FRAMEWORK_RENDERER_CLASSES = [
+    'rest_framework.renderers.JSONRenderer',
+]
+if DEBUG:
+    REST_FRAMEWORK_RENDERER_CLASSES.append(
+        'rest_framework.renderers.BrowsableAPIRenderer'
+    )
+
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 25,
+    'DEFAULT_RENDERER_CLASSES': REST_FRAMEWORK_RENDERER_CLASSES,
+}

@@ -30,4 +30,7 @@ urlpatterns = [
 
     # Audit logs: /audit/logs/, etc.
     path('audit/', include('audit.urls')),
+
+    # REST API (versioned): /api/v1/health/, /api/v1/auth/me/
+    path('api/v1/', include('api.urls')),
 ]
