@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
+from config.database import get_database_config
+
 # ---------------------------------------------------------------------------
 # Base directory
 # ---------------------------------------------------------------------------
@@ -99,15 +101,12 @@ WSGI_APPLICATION = 'config.wsgi.application'
 
 # ---------------------------------------------------------------------------
 # Database
-# Using SQLite for initial setup.
-# PostgreSQL will be configured after the custom User model is created
-# and migrations are run for the first time.
 # ---------------------------------------------------------------------------
+# SQLite is the default for local development. Set DB_ENGINE=postgres (together
+# with DB_NAME, DB_USER and DB_PASSWORD) to run against PostgreSQL instead.
+# The selection logic lives in config/database.py.
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
-    }
+    'default': get_database_config(os.environ, BASE_DIR),
 }
 
 # ---------------------------------------------------------------------------
