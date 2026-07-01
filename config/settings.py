@@ -65,6 +65,7 @@ INSTALLED_APPS = [
 
     # CareFlow AI domain apps
     'catalog',
+    'patients',
 ]
 
 MIDDLEWARE = [
