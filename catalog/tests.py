@@ -1,0 +1,220 @@
+from io import StringIO
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.db import IntegrityError
+from django.test import TestCase
+
+from catalog.models import Department, Provider, ServiceLane
+
+User = get_user_model()
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+def make_user(username, role=User.Role.ADVISOR, password='pass123'):
+    return User.objects.create_user(username=username, password=password, role=role)
+
+
+def make_department(code='GENERAL_MED', name='General Medicine', **kwargs):
+    return Department.objects.create(code=code, name=name, **kwargs)
+
+
+def make_service_lane(code=ServiceLane.Code.GENERAL_CONSULTATION, name='General Consultation',
+                      base_priority=45, base_service_minutes=10, **kwargs):
+    return ServiceLane.objects.create(
+        code=code, name=name, base_priority=base_priority,
+        base_service_minutes=base_service_minutes, **kwargs,
+    )
+
+
+# ============================================================
+# Department
+# ============================================================
+
+class DepartmentModelTests(TestCase):
+
+    def test_can_create_valid_department(self):
+        dept = make_department()
+        self.assertEqual(dept.code, 'GENERAL_MED')
+        self.assertTrue(dept.is_active)
+        self.assertEqual(dept.base_service_minutes, 10)
+        self.assertEqual(dept.parallel_capacity, 1)
+
+    def test_code_uniqueness_is_enforced(self):
+        make_department(code='EMERGENCY', name='Emergency Desk')
+        with self.assertRaises(IntegrityError):
+            Department.objects.create(code='EMERGENCY', name='Duplicate Desk')
+
+    def test_base_service_minutes_must_be_positive(self):
+        dept = Department(code='X_DEPT', name='X', base_service_minutes=0)
+        with self.assertRaises(ValidationError):
+            dept.full_clean()
+
+    def test_parallel_capacity_must_be_positive(self):
+        dept = Department(code='Y_DEPT', name='Y', parallel_capacity=0)
+        with self.assertRaises(ValidationError):
+            dept.full_clean()
+
+    def test_str_is_useful(self):
+        dept = make_department(code='DIAGNOSTICS', name='Diagnostics')
+        self.assertIn('DIAGNOSTICS', str(dept))
+        self.assertIn('Diagnostics', str(dept))
+
+    def test_ordering_active_first_then_name(self):
+        inactive = make_department(code='OLD', name='Aardvark Desk', is_active=False)
+        active = make_department(code='NEW', name='Zenith Desk', is_active=True)
+        departments = list(Department.objects.all())
+        self.assertEqual(departments[0], active)
+        self.assertEqual(departments[-1], inactive)
+
+
+# ============================================================
+# ServiceLane
+# ============================================================
+
+class ServiceLaneModelTests(TestCase):
+
+    def test_can_create_valid_service_lane(self):
+        lane = make_service_lane()
+        self.assertEqual(lane.code, 'GENERAL_CONSULTATION')
+        self.assertTrue(lane.is_active)
+        self.assertFalse(lane.requires_diagnostic_flow)
+
+    def test_required_service_lane_codes_exist_in_choices(self):
+        expected = {
+            'EMERGENCY_ATTENTION',
+            'GENERAL_CONSULTATION',
+            'FOLLOW_UP_VISIT',
+            'DIAGNOSTIC_TEST',
+            'REPORT_REVIEW',
+            'MEDICATION_REFILL',
+            'ADMIN_BILLING_HELP',
+        }
+        actual = {code for code, _ in ServiceLane.Code.choices}
+        self.assertEqual(actual, expected)
+
+    def test_code_uniqueness_is_enforced(self):
+        make_service_lane(code=ServiceLane.Code.EMERGENCY_ATTENTION, name='Emergency',
+                          base_priority=100, base_service_minutes=5)
+        with self.assertRaises(IntegrityError):
+            ServiceLane.objects.create(
+                code=ServiceLane.Code.EMERGENCY_ATTENTION, name='Emergency Duplicate',
+                base_priority=100, base_service_minutes=5,
+            )
+
+    def test_base_priority_must_be_positive(self):
+        lane = ServiceLane(
+            code=ServiceLane.Code.REPORT_REVIEW, name='Report Review',
+            base_priority=0, base_service_minutes=5,
+        )
+        with self.assertRaises(ValidationError):
+            lane.full_clean()
+
+    def test_base_service_minutes_must_be_positive(self):
+        lane = ServiceLane(
+            code=ServiceLane.Code.REPORT_REVIEW, name='Report Review',
+            base_priority=40, base_service_minutes=0,
+        )
+        with self.assertRaises(ValidationError):
+            lane.full_clean()
+
+    def test_requires_diagnostic_flow_can_be_set(self):
+        lane = make_service_lane(
+            code=ServiceLane.Code.DIAGNOSTIC_TEST, name='Diagnostic Test',
+            base_priority=55, base_service_minutes=15, requires_diagnostic_flow=True,
+        )
+        self.assertTrue(lane.requires_diagnostic_flow)
+
+    def test_ordering_favors_higher_priority(self):
+        low = make_service_lane(
+            code=ServiceLane.Code.ADMIN_BILLING_HELP, name='Admin/Billing Help',
+            base_priority=20, base_service_minutes=5,
+        )
+        high = make_service_lane(
+            code=ServiceLane.Code.EMERGENCY_ATTENTION, name='Emergency Attention',
+            base_priority=100, base_service_minutes=5,
+        )
+        lanes = list(ServiceLane.objects.all())
+        self.assertEqual(lanes[0], high)
+        self.assertEqual(lanes[-1], low)
+
+    def test_str_is_useful(self):
+        lane = make_service_lane(
+            code=ServiceLane.Code.FOLLOW_UP_VISIT, name='Follow-up Visit',
+            base_priority=50, base_service_minutes=10,
+        )
+        self.assertIn('FOLLOW_UP_VISIT', str(lane))
+        self.assertIn('Follow-up Visit', str(lane))
+
+
+# ============================================================
+# Provider
+# ============================================================
+
+class ProviderModelTests(TestCase):
+
+    def setUp(self):
+        self.dept = make_department()
+        self.advisor = make_user('prov_advisor', role=User.Role.ADVISOR)
+
+    def test_can_create_valid_provider(self):
+        provider = Provider(user=self.advisor, department=self.dept, display_name='Dr. Rahman')
+        provider.full_clean()  # should not raise
+        provider.save()
+        self.assertEqual(provider.department, self.dept)
+        self.assertEqual(provider.average_consultation_minutes, 10)
+        self.assertEqual(provider.max_daily_visits, 30)
+
+    def test_rejects_non_advisor_user(self):
+        student = make_user('prov_student', role=User.Role.STUDENT)
+        provider = Provider(user=student, department=self.dept)
+        with self.assertRaises(ValidationError):
+            provider.full_clean()
+
+    def test_user_uniqueness_is_enforced(self):
+        Provider.objects.create(user=self.advisor, department=self.dept)
+        with self.assertRaises(IntegrityError):
+            Provider.objects.create(user=self.advisor, department=self.dept)
+
+    def test_average_consultation_minutes_must_be_positive(self):
+        provider = Provider(
+            user=self.advisor, department=self.dept, average_consultation_minutes=0,
+        )
+        with self.assertRaises(ValidationError):
+            provider.full_clean()
+
+    def test_max_daily_visits_must_be_positive(self):
+        provider = Provider(
+            user=self.advisor, department=self.dept, max_daily_visits=0,
+        )
+        with self.assertRaises(ValidationError):
+            provider.full_clean()
+
+    def test_str_is_useful(self):
+        provider = Provider.objects.create(
+            user=self.advisor, department=self.dept, display_name='Dr. Rahman',
+        )
+        self.assertIn('Dr. Rahman', str(provider))
+        self.assertIn(self.dept.code, str(provider))
+
+
+# ============================================================
+# Migration state
+# ============================================================
+
+class MigrationStateTests(TestCase):
+
+    def test_no_missing_catalog_migrations(self):
+        out = StringIO()
+        try:
+            call_command(
+                'makemigrations', 'catalog',
+                check=True, dry_run=True, stdout=out, stderr=out,
+            )
+        except SystemExit as exc:
+            # Exit code 0 (or None) means no missing migrations.
+            if exc.code not in (0, None):
+                self.fail('catalog has missing migrations:\n' + out.getvalue())

@@ -62,6 +62,9 @@ INSTALLED_APPS = [
 
     # API layer (Django REST Framework)
     'api',
+
+    # CareFlow AI domain apps
+    'catalog',
 ]
 
 MIDDLEWARE = [
