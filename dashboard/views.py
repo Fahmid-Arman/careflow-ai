@@ -8,6 +8,7 @@ from cases.models import SupportRequest, CaseAssignment
 from appointments.models import Appointment
 from accommodations.models import AccommodationRequest, ApprovalRecord
 from audit.models import AuditLog
+from students.models import StudentProfile
 
 
 # ----------------------------------------------------------------
@@ -71,7 +72,7 @@ def student_dashboard(request):
         'my_pending_accommodation_requests_count': accommodation_qs.filter(
                                                      status=AccommodationRequest.Status.SUBMITTED
                                                  ).count(),
-        'has_student_profile':                   hasattr(request.user, 'studentprofile'),
+        'has_student_profile':                   StudentProfile.objects.filter(user=request.user).exists(),
     }
     return render(request, 'dashboard/student_dashboard.html', context)
 

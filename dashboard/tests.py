@@ -92,6 +92,23 @@ class StudentDashboardTests(TestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 302)
 
+    def test_student_sees_incomplete_profile_warning_if_no_profile(self):
+        self.client.force_login(self.student)
+        response = self.client.get(self.url)
+        self.assertFalse(response.context['has_student_profile'])
+
+    def test_student_does_not_see_profile_warning_after_creating_profile(self):
+        from students.models import StudentProfile
+        StudentProfile.objects.create(
+            user=self.student,
+            student_id='999999',
+            department='Test Dept',
+            year_of_study=1
+        )
+        self.client.force_login(self.student)
+        response = self.client.get(self.url)
+        self.assertTrue(response.context['has_student_profile'])
+
 
 # ============================================================
 # Officer Dashboard Tests
