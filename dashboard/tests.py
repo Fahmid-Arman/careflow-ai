@@ -1,12 +1,26 @@
+import json
+from datetime import datetime, time, timedelta
+
 from django.test import TestCase, Client
 from django.urls import reverse
 from django.utils import timezone
+
+from rest_framework import status
+from rest_framework.test import APIClient
 
 from accounts.models import User
 from cases.models import SupportRequest, CaseAssignment
 from appointments.models import Appointment
 from accommodations.models import AccommodationRequest
 from audit.utils import log_action
+
+from catalog.models import Department, ServiceLane
+from dashboard.services import DashboardStatsService
+from patients.models import Patient
+from visits.models import (
+    DiagnosticStep, PatientVisit, QueueEntry, StaffOverride, VisitFlowPlan,
+    WaitTimeEstimate,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -377,5 +391,346 @@ class HomeRedirectViewTests(TestCase):
         self.client.force_login(user)
         response = self.client.get(self.url)
         self.assertRedirects(response, reverse('dashboard:admin_dashboard'))
+
+
+# ===========================================================================
+# CareFlow AI dashboard KPI service and API
+# ===========================================================================
+
+CLINIC_TZ = timezone.get_current_timezone()
+
+
+def _aware(date, hour=12):
+    return timezone.make_aware(datetime.combine(date, time(hour, 0)), CLINIC_TZ)
+
+
+def _make_lane(code, name, base_priority=45, base_service_minutes=10):
+    return ServiceLane.objects.create(
+        code=code, name=name, base_priority=base_priority,
+        base_service_minutes=base_service_minutes,
+    )
+
+
+def _make_department(code, name, parallel_capacity=1):
+    return Department.objects.create(
+        code=code, name=name, parallel_capacity=parallel_capacity,
+    )
+
+
+def _make_visit(patient, code, arrival, status=PatientVisit.Status.REGISTERED,
+                service_lane=None, department=None, priority_score=0, **kwargs):
+    return PatientVisit.objects.create(
+        visit_code=code, patient=patient,
+        visit_type=PatientVisit.VisitType.WALK_IN,
+        chief_complaint_text='operational intake note',
+        arrival_time=arrival, status=status, service_lane=service_lane,
+        department=department, priority_score=priority_score, **kwargs,
+    )
+
+
+def _make_estimate(visit, created, queue_wait, service, total):
+    estimate = WaitTimeEstimate.objects.create(
+        visit=visit, queue_wait_minutes=queue_wait, service_minutes=service,
+        total_minutes=total, method=WaitTimeEstimate.Method.DETERMINISTIC_V1,
+        inputs={'source': 'test'},
+    )
+    WaitTimeEstimate.objects.filter(pk=estimate.pk).update(created_at=created)
+    return estimate
+
+
+def _make_override(staff, created, decision_type, override_type, applied, visit):
+    override = StaffOverride.objects.create(
+        visit=visit, staff=staff, override_type=override_type,
+        decision_type=decision_type,
+        system_recommendation={'source': 'system'},
+        staff_decision={'source': 'staff'},
+        reason='operational review',
+        applied=applied,
+        applied_at=created if applied else None,
+    )
+    StaffOverride.objects.filter(pk=override.pk).update(created_at=created)
+    return override
+
+
+class DashboardStatsEmptyDayTests(TestCase):
+
+    def test_empty_returns_zero_safe_structure(self):
+        stats = DashboardStatsService.get_today_stats()
+        summary = stats['summary']
+        for key in ('visits_today', 'active_visits', 'waiting_visits',
+                    'in_service_visits', 'completed_visits', 'cancelled_visits',
+                    'active_queue_entries', 'emergency_waiting',
+                    'average_estimated_wait_minutes',
+                    'average_total_estimated_minutes', 'override_rate_percent'):
+            self.assertEqual(summary[key], 0)
+        self.assertEqual(stats['by_service_lane'], [])
+        self.assertEqual(stats['by_department'], [])
+        self.assertEqual(
+            stats['flow_steps'],
+            {'pending': 0, 'in_progress': 0, 'done': 0, 'skipped': 0,
+             'cancelled': 0},
+        )
+        self.assertEqual(stats['overrides']['total_decisions'], 0)
+        self.assertEqual(stats['overrides']['by_type'], [])
+        self.assertIsNone(stats['busiest']['department'])
+        self.assertIsNone(stats['busiest']['service_lane'])
+        json.dumps(stats)  # must be serializable
+
+
+class DashboardStatsServiceTests(TestCase):
+
+    def setUp(self):
+        self.today = timezone.localdate()
+        self.now = _aware(self.today)
+        self.other_day = self.today - timedelta(days=2)
+        self.other_now = _aware(self.other_day)
+
+        self.patient = Patient.objects.create(
+            patient_code='CFP-000001', full_name='Test Patient', age=30)
+        self.staff = User.objects.create_user(
+            username='dash_staff', password='pass123', role=User.Role.ADMIN)
+
+        self.general = _make_lane('GENERAL_CONSULTATION', 'General Consultation', 45)
+        self.emergency = _make_lane('EMERGENCY_ATTENTION', 'Emergency Attention', 100)
+        self.diagnostic = _make_lane('DIAGNOSTIC_TEST', 'Diagnostic Test', 55)
+
+        self.dept_med = _make_department('GENERAL_MED', 'General Medicine',
+                                         parallel_capacity=2)
+        self.dept_diag = _make_department('DIAGNOSTICS', 'Diagnostics',
+                                          parallel_capacity=1)
+
+        S = PatientVisit.Status
+        self.v_wait = _make_visit(self.patient, 'CFV-000001', self.now,
+                                  status=S.WAITING, service_lane=self.general,
+                                  department=self.dept_med, priority_score=40)
+        self.v_service = _make_visit(self.patient, 'CFV-000002', self.now,
+                                     status=S.IN_SERVICE, service_lane=self.general,
+                                     department=self.dept_med, priority_score=50)
+        self.v_emergency = _make_visit(self.patient, 'CFV-000003', self.now,
+                                       status=S.WAITING, service_lane=self.emergency,
+                                       department=self.dept_med, priority_score=100)
+        self.v_completed = _make_visit(self.patient, 'CFV-000004', self.now,
+                                       status=S.COMPLETED, service_lane=self.general,
+                                       department=self.dept_med, priority_score=30,
+                                       completed_at=self.now)
+        self.v_cancelled = _make_visit(self.patient, 'CFV-000005', self.now,
+                                       status=S.CANCELLED, service_lane=self.diagnostic,
+                                       department=self.dept_diag, priority_score=20,
+                                       cancelled_at=self.now)
+        self.v_registered = _make_visit(self.patient, 'CFV-000006', self.now,
+                                        status=S.REGISTERED, service_lane=self.general,
+                                        department=self.dept_med, priority_score=10)
+        # Visit from another day; must be excluded from date-scoped counts.
+        self.v_old = _make_visit(self.patient, 'CFV-000099', self.other_now,
+                                 status=S.WAITING, service_lane=self.general,
+                                 department=self.dept_med, priority_score=99)
+
+        Q = QueueEntry
+        Q.objects.create(visit=self.v_wait, department=self.dept_med,
+                         state=Q.State.QUEUED)
+        Q.objects.create(visit=self.v_emergency, department=self.dept_med,
+                         state=Q.State.QUEUED)
+        Q.objects.create(visit=self.v_service, department=self.dept_med,
+                         state=Q.State.IN_SERVICE, started_at=self.now)
+        Q.objects.create(visit=self.v_registered, department=self.dept_diag,
+                         state=Q.State.QUEUED)
+        # A finished entry must not count as active.
+        Q.objects.create(visit=self.v_completed, department=self.dept_med,
+                         state=Q.State.DONE, completed_at=self.now)
+
+        # Wait-time estimates; latest per visit is what counts.
+        _make_estimate(self.v_wait, self.now - timedelta(hours=2), 50, 50, 100)
+        _make_estimate(self.v_wait, self.now, 10, 10, 20)
+        _make_estimate(self.v_service, self.now, 30, 10, 40)
+
+        plan = VisitFlowPlan.objects.create(visit=self.v_wait,
+                                            total_expected_minutes=17)
+        DiagnosticStep.objects.create(
+            flow_plan=plan, sequence=1,
+            step_type=DiagnosticStep.StepType.REGISTRATION, label='Registration',
+            expected_minutes=5, status=DiagnosticStep.Status.PENDING)
+        DiagnosticStep.objects.create(
+            flow_plan=plan, sequence=2,
+            step_type=DiagnosticStep.StepType.PAYMENT, label='Payment',
+            expected_minutes=5, status=DiagnosticStep.Status.IN_PROGRESS,
+            started_at=self.now)
+        DiagnosticStep.objects.create(
+            flow_plan=plan, sequence=3,
+            step_type=DiagnosticStep.StepType.SAMPLE_COLLECTION, label='Sample',
+            expected_minutes=7, status=DiagnosticStep.Status.DONE,
+            started_at=self.now, completed_at=self.now)
+        old_plan = VisitFlowPlan.objects.create(visit=self.v_old,
+                                                total_expected_minutes=5)
+        DiagnosticStep.objects.create(
+            flow_plan=old_plan, sequence=1,
+            step_type=DiagnosticStep.StepType.REGISTRATION, label='Registration',
+            expected_minutes=5, status=DiagnosticStep.Status.PENDING)
+
+        DT = StaffOverride.DecisionType
+        OT = StaffOverride.OverrideType
+        _make_override(self.staff, self.now, DT.OVERRIDE_RECOMMENDATION,
+                       OT.LANE_CLASSIFICATION, applied=True, visit=self.v_wait)
+        _make_override(self.staff, self.now, DT.OVERRIDE_RECOMMENDATION,
+                       OT.PRIORITY_SCORE, applied=False, visit=self.v_wait)
+        _make_override(self.staff, self.now, DT.ACCEPT_RECOMMENDATION,
+                       OT.LANE_CLASSIFICATION, applied=True, visit=self.v_wait)
+        _make_override(self.staff, self.other_now, DT.OVERRIDE_RECOMMENDATION,
+                       OT.ROUTING, applied=False, visit=self.v_old)
+
+        self.stats = DashboardStatsService.get_today_stats(date=self.today)
+
+    def test_visits_today_counts_day_visits_only(self):
+        self.assertEqual(self.stats['summary']['visits_today'], 6)
+
+    def test_status_counts(self):
+        summary = self.stats['summary']
+        self.assertEqual(summary['active_visits'], 4)
+        self.assertEqual(summary['waiting_visits'], 2)
+        self.assertEqual(summary['in_service_visits'], 1)
+        self.assertEqual(summary['completed_visits'], 1)
+        self.assertEqual(summary['cancelled_visits'], 1)
+
+    def test_active_queue_entries_counts_active_states_only(self):
+        self.assertEqual(self.stats['summary']['active_queue_entries'], 4)
+
+    def test_emergency_waiting(self):
+        self.assertEqual(self.stats['summary']['emergency_waiting'], 1)
+
+    def test_average_wait_and_total(self):
+        summary = self.stats['summary']
+        self.assertEqual(summary['average_estimated_wait_minutes'], 20.0)
+        self.assertEqual(summary['average_total_estimated_minutes'], 30.0)
+
+    def test_override_rate_percent(self):
+        self.assertEqual(self.stats['summary']['override_rate_percent'], 66.67)
+        self.assertEqual(self.stats['overrides']['override_rate_percent'], 66.67)
+
+    def test_by_service_lane_grouping_and_sort(self):
+        lanes = self.stats['by_service_lane']
+        self.assertEqual(
+            [lane['code'] for lane in lanes],
+            ['GENERAL_CONSULTATION', 'EMERGENCY_ATTENTION', 'DIAGNOSTIC_TEST'])
+        general = lanes[0]
+        self.assertEqual(general['active_visits'], 3)
+        self.assertEqual(general['waiting_visits'], 1)
+        self.assertEqual(general['completed_visits'], 1)
+        self.assertEqual(general['average_priority_score'], 32.5)
+
+    def test_by_department_load_and_overload(self):
+        departments = self.stats['by_department']
+        self.assertEqual([d['code'] for d in departments],
+                         ['GENERAL_MED', 'DIAGNOSTICS'])
+        med = departments[0]
+        self.assertEqual(med['active_queue_entries'], 3)
+        self.assertEqual(med['waiting_entries'], 2)
+        self.assertEqual(med['in_service_entries'], 1)
+        self.assertEqual(med['parallel_capacity'], 2)
+        self.assertEqual(med['load_ratio'], 1.5)
+        self.assertTrue(med['is_overloaded'])
+        diag = departments[1]
+        self.assertEqual(diag['load_ratio'], 1.0)
+        self.assertFalse(diag['is_overloaded'])
+
+    def test_flow_steps_counts(self):
+        self.assertEqual(
+            self.stats['flow_steps'],
+            {'pending': 1, 'in_progress': 1, 'done': 1, 'skipped': 0,
+             'cancelled': 0})
+
+    def test_overrides_section(self):
+        overrides = self.stats['overrides']
+        self.assertEqual(overrides['total_decisions'], 3)
+        self.assertEqual(overrides['accepted'], 1)
+        self.assertEqual(overrides['overridden'], 2)
+        self.assertEqual(overrides['applied'], 2)
+        self.assertEqual(
+            overrides['by_type'],
+            [{'override_type': 'LANE_CLASSIFICATION', 'count': 2},
+             {'override_type': 'PRIORITY_SCORE', 'count': 1}])
+
+    def test_busiest(self):
+        busiest = self.stats['busiest']
+        self.assertEqual(busiest['department']['code'], 'GENERAL_MED')
+        self.assertEqual(busiest['department']['active_queue_entries'], 3)
+        self.assertEqual(busiest['service_lane']['code'], 'GENERAL_CONSULTATION')
+        self.assertEqual(busiest['service_lane']['active_visits'], 3)
+
+    def test_date_filtering_excludes_other_days(self):
+        self.assertEqual(self.stats['summary']['visits_today'], 6)
+        self.assertEqual(self.stats['flow_steps']['pending'], 1)
+        self.assertEqual(self.stats['overrides']['total_decisions'], 3)
+
+    def test_output_is_json_serializable(self):
+        json.dumps(self.stats)
+
+
+class DashboardStatsAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.url = reverse('api:dashboard_stats')
+
+    def as_role(self, role):
+        user = User.objects.create_user(
+            username=f'dashapi_{role.lower()}', password='pass123', role=role)
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def test_admin_allowed(self):
+        self.assertEqual(
+            self.as_role(User.Role.ADMIN).get(self.url).status_code,
+            status.HTTP_200_OK)
+
+    def test_triage_nurse_allowed(self):
+        self.assertEqual(
+            self.as_role(User.Role.TRIAGE_NURSE).get(self.url).status_code,
+            status.HTTP_200_OK)
+
+    def test_front_desk_allowed(self):
+        self.assertEqual(
+            self.as_role(User.Role.FRONT_DESK).get(self.url).status_code,
+            status.HTTP_200_OK)
+
+    def test_provider_denied(self):
+        self.assertEqual(
+            self.as_role(User.Role.PROVIDER).get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_diagnostic_staff_denied(self):
+        self.assertEqual(
+            self.as_role(User.Role.DIAGNOSTIC_STAFF).get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_legacy_advisor_denied(self):
+        self.assertEqual(
+            self.as_role(User.Role.ADVISOR).get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_student_denied(self):
+        self.assertEqual(
+            self.as_role(User.Role.STUDENT).get(self.url).status_code,
+            status.HTTP_403_FORBIDDEN)
+
+    def test_anonymous_denied(self):
+        self.assertIn(
+            self.client.get(self.url).status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+    def test_valid_date_param(self):
+        response = self.as_role(User.Role.ADMIN).get(self.url, {'date': '2026-01-15'})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['date'], '2026-01-15')
+
+    def test_invalid_date_param_returns_400(self):
+        response = self.as_role(User.Role.ADMIN).get(self.url, {'date': 'not-a-date'})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_response_shape(self):
+        response = self.as_role(User.Role.ADMIN).get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        for key in ('date', 'summary', 'by_service_lane', 'by_department',
+                    'flow_steps', 'overrides', 'busiest'):
+            self.assertIn(key, response.data)
 
 

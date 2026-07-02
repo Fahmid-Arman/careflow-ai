@@ -1,5 +1,6 @@
 from django.urls import path
 
+from dashboard.api import DashboardStatsView
 from visits.api import (
     AdvanceDiagnosticStepView,
     ClassifyVisitView,
@@ -30,4 +31,5 @@ urlpatterns = [
          StaffOverrideView.as_view(), name='visit_overrides'),
     path('diagnostic-steps/<int:step_id>/advance/',
          AdvanceDiagnosticStepView.as_view(), name='advance_step'),
+    path('dashboard/stats/', DashboardStatsView.as_view(), name='dashboard_stats'),
 ]
