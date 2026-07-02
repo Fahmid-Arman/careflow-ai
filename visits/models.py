@@ -312,3 +312,119 @@ class QueueEntry(models.Model):
 
     def __str__(self):
         return f'{self.visit.visit_code} — {self.department.code} — {self.state}'
+
+
+class ClassificationResult(models.Model):
+    """A service-lane classification result for a patient visit.
+
+    Stores which operational lane the system suggested for a visit, together
+    with a confidence score and a structured explanation of the rule and terms
+    that produced the suggestion. This is an operational routing suggestion
+    only — it is not a diagnosis — and staff can override it later.
+    """
+
+    class Method(models.TextChoices):
+        RULE_BASED = 'RULE_BASED', 'Rule-based'
+        ML_MODEL   = 'ML_MODEL',   'ML Model'
+
+    visit = models.ForeignKey(
+        PatientVisit,
+        on_delete=models.CASCADE,
+        related_name='classification_results',
+        help_text='The visit this classification belongs to.',
+    )
+    predicted_lane = models.ForeignKey(
+        'catalog.ServiceLane',
+        on_delete=models.PROTECT,
+        related_name='classification_results',
+        help_text='The operational service lane suggested for the visit.',
+    )
+    predicted_urgency = models.CharField(
+        max_length=12,
+        choices=PatientVisit.UrgencyHint.choices,
+        default=PatientVisit.UrgencyHint.UNKNOWN,
+        help_text='Operational urgency suggested for the visit.',
+    )
+    confidence = models.DecimalField(
+        max_digits=4,
+        decimal_places=3,
+        help_text='Confidence score between 0 and 1.',
+    )
+    method = models.CharField(
+        max_length=12,
+        choices=Method.choices,
+        default=Method.RULE_BASED,
+        help_text='How this classification was produced.',
+    )
+    explanation = models.JSONField(
+        help_text='Fired rule, matched terms, and signals behind the suggestion.',
+    )
+    model_version = models.CharField(
+        max_length=32,
+        default='rules-v1',
+        help_text='Version identifier of the rule set or model used.',
+    )
+    is_current = models.BooleanField(
+        default=True,
+        help_text='Whether this is the current classification for the visit.',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='classification_results',
+        help_text='Staff user who triggered this classification (null for system runs).',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Classification Result'
+        verbose_name_plural = 'Classification Results'
+        ordering = ['-created_at']
+        indexes = [
+            Index(fields=['visit', 'is_current'], name='clsres_visit_current_idx'),
+            Index(fields=['method'], name='clsres_method_idx'),
+            Index(fields=['created_at'], name='clsres_created_idx'),
+        ]
+        constraints = [
+            CheckConstraint(
+                condition=Q(confidence__gte=0) & Q(confidence__lte=1),
+                name='clsres_confidence_0_to_1',
+            ),
+            UniqueConstraint(
+                fields=['visit'],
+                condition=Q(is_current=True),
+                name='clsres_current_per_visit_uniq',
+            ),
+        ]
+
+    def clean(self):
+        errors = {}
+
+        if self.confidence is not None and not (0 <= self.confidence <= 1):
+            errors['confidence'] = 'Confidence must be between 0 and 1 inclusive.'
+
+        if not self.explanation:
+            errors['explanation'] = 'Explanation must not be empty.'
+
+        # Only one current classification per visit.
+        if self.is_current and self.visit_id:
+            conflict = ClassificationResult.objects.filter(
+                visit_id=self.visit_id,
+                is_current=True,
+            ).exclude(pk=self.pk)
+            if conflict.exists():
+                errors['is_current'] = (
+                    'This visit already has a current classification result.'
+                )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return (
+            f'{self.visit.visit_code} → {self.predicted_lane.code} '
+            f'({self.confidence})'
+        )

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import PatientVisit, QueueEntry
+from .models import ClassificationResult, PatientVisit, QueueEntry
 
 
 @admin.register(PatientVisit)
@@ -15,6 +15,19 @@ class PatientVisitAdmin(admin.ModelAdmin):
     ordering = ('-arrival_time',)
     autocomplete_fields = ('patient', 'service_lane', 'department',
                            'assigned_provider', 'created_by')
+    readonly_fields = ('created_at', 'updated_at')
+
+
+@admin.register(ClassificationResult)
+class ClassificationResultAdmin(admin.ModelAdmin):
+    list_display = (
+        'visit', 'predicted_lane', 'predicted_urgency', 'confidence',
+        'method', 'model_version', 'is_current', 'created_at',
+    )
+    list_filter = ('method', 'is_current', 'predicted_urgency', 'predicted_lane')
+    search_fields = ('visit__visit_code', 'predicted_lane__code')
+    ordering = ('-created_at',)
+    autocomplete_fields = ('visit', 'predicted_lane', 'created_by')
     readonly_fields = ('created_at', 'updated_at')
 
 
