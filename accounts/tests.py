@@ -152,8 +152,8 @@ class LoginViewTests(TestCase):
             'username': 'testlogin',
             'password': 'TestPass123!',
         })
-        # Should redirect to student dashboard
-        self.assertRedirects(response, reverse('dashboard:student_dashboard'))
+        # Should redirect to the landing page
+        self.assertRedirects(response, reverse('home'))
 
     def test_login_with_wrong_password_fails(self):
         """POST with wrong password should re-render the login page."""
@@ -189,8 +189,8 @@ class LogoutViewTests(TestCase):
         """After logout, accessing a protected page should redirect to login."""
         self.client.force_login(self.user)
         self.client.get(self.logout_url)
-        # Try accessing student dashboard — should be redirected to login
-        response = self.client.get(reverse('dashboard:student_dashboard'))
+        # Try accessing a protected page — should be redirected to login
+        response = self.client.get(reverse('audit:audit_log_list'))
         self.assertEqual(response.status_code, 302)
 
 
@@ -297,30 +297,17 @@ class RegistrationRoleSecurityTests(TestCase):
 
 
 class ClinicRoleLegacyUIRedirectTests(TestCase):
-    """Clinic-role users must not enter a redirect loop in the legacy UI."""
+    """Clinic-role users get the landing page and stay logged in."""
 
-    def test_front_desk_user_visiting_home_is_logged_out_safely(self):
+    def test_front_desk_user_visiting_home_gets_landing_page(self):
         user = User.objects.create_user(
             username='clinic_front_desk', password='pass123',
             role=User.Role.FRONT_DESK,
         )
         self.client.force_login(user)
 
-        # Home redirects to login for roles without a legacy dashboard.
-        first = self.client.get('/')
-        self.assertEqual(first.status_code, 302)
+        response = self.client.get('/')
 
-        # The authenticated clinic user is routed to logout, not to a
-        # dashboard they cannot access.
-        second = self.client.get(first.url)
-        self.assertEqual(second.status_code, 302)
-        self.assertIn('logout', second.url)
-
-        # Logout ends the session and lands on the login page: no loop.
-        third = self.client.get(second.url)
-        self.assertEqual(third.status_code, 302)
-        self.assertNotIn('_auth_user_id', self.client.session)
-
-        final = self.client.get(third.url)
-        self.assertEqual(final.status_code, 200)
-        self.assertTemplateUsed(final, 'accounts/login.html')
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'dashboard/home.html')
+        self.assertIn('_auth_user_id', self.client.session)

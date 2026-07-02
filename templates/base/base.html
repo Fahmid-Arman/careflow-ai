@@ -68,18 +68,8 @@
                   </span>
                 </li>
                 <li>
-                  {% if user.is_student %}
-                    <a class="dropdown-item" href="{% url 'dashboard:student_dashboard' %}">
-                  {% elif user.is_support_officer %}
-                    <a class="dropdown-item" href="{% url 'dashboard:officer_dashboard' %}">
-                  {% elif user.is_advisor %}
-                    <a class="dropdown-item" href="{% url 'dashboard:advisor_dashboard' %}">
-                  {% elif user.is_reviewer %}
-                    <a class="dropdown-item" href="{% url 'dashboard:reviewer_dashboard' %}">
-                  {% else %}
-                    <a class="dropdown-item" href="{% url 'dashboard:admin_dashboard' %}">
-                  {% endif %}
-                    <i class="bi bi-speedometer2 me-2"></i>Dashboard
+                  <a class="dropdown-item" href="{% url 'home' %}">
+                    <i class="bi bi-speedometer2 me-2"></i>Home
                   </a>
                 </li>
                 <li><hr class="dropdown-divider" /></li>

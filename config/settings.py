@@ -49,14 +49,8 @@ INSTALLED_APPS = [
     # Third-party apps
     'rest_framework',
 
-    # UniCareFlow apps
-    # NOTE: 'accounts' will contain the custom User model.
-    # AUTH_USER_MODEL will be set here once the custom User model is created.
+    # Core apps ('accounts' contains the custom User model)
     'accounts',
-    'students',
-    'cases',
-    'appointments',
-    'accommodations',
     'audit',
     'dashboard',
 
@@ -183,7 +177,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Login / Logout redirects (will be used once accounts app is built)
 # ---------------------------------------------------------------------------
 LOGIN_URL = 'accounts:login'
-LOGIN_REDIRECT_URL = 'dashboard:student_dashboard'
+LOGIN_REDIRECT_URL = 'home'
 LOGOUT_REDIRECT_URL = 'accounts:login'
 
 
