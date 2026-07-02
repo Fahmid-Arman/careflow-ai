@@ -6,6 +6,7 @@ from visits.api import (
     GenerateFlowPlanView,
     OrderedQueueView,
     RecalculatePriorityView,
+    StaffOverrideView,
     WaitEstimateView,
 )
 
@@ -25,6 +26,8 @@ urlpatterns = [
          WaitEstimateView.as_view(), name='wait_estimate'),
     path('visits/<int:visit_id>/flow-plan/',
          GenerateFlowPlanView.as_view(), name='flow_plan'),
+    path('visits/<int:visit_id>/overrides/',
+         StaffOverrideView.as_view(), name='visit_overrides'),
     path('diagnostic-steps/<int:step_id>/advance/',
          AdvanceDiagnosticStepView.as_view(), name='advance_step'),
 ]

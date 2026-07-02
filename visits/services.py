@@ -14,11 +14,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from audit.utils import log_action
-from catalog.models import ServiceLane
+from catalog.models import Department, Provider, ServiceLane
 
 from .models import (
     ClassificationResult, DiagnosticStep, PatientVisit, QueueEntry,
-    VisitFlowPlan, WaitTimeEstimate,
+    StaffOverride, VisitFlowPlan, WaitTimeEstimate,
 )
 
 VISIT_CODE_PREFIX = 'CFV'
@@ -1058,3 +1058,328 @@ class DiagnosticFlowService:
         visit.full_clean()
         visit.save()
         return visit
+
+
+class OverrideService:
+    """Human-in-the-loop accept/override workflow for system recommendations.
+
+    Every decision — accepting a recommendation or overriding it — is recorded
+    with a snapshot of the system recommendation, the staff decision, and a
+    mandatory human reason. Only safe operational changes are applied; unknown
+    decision keys are rejected rather than silently ignored.
+    """
+
+    OverrideType = StaffOverride.OverrideType
+    DecisionType = StaffOverride.DecisionType
+
+    # Decision payload keys accepted per override type. Anything else is
+    # rejected so an override can never smuggle in unsupported changes.
+    ALLOWED_DECISION_KEYS = {
+        OverrideType.LANE_CLASSIFICATION: frozenset(
+            {'service_lane_id', 'urgency_hint', 'department_id'},
+        ),
+        OverrideType.PRIORITY_SCORE: frozenset({'priority_score'}),
+        OverrideType.WAIT_TIME_ESTIMATE: frozenset(
+            {'queue_wait_minutes', 'service_minutes', 'total_minutes'},
+        ),
+        OverrideType.FLOW_PLAN: frozenset({'regenerate', 'replace_existing'}),
+        OverrideType.STEP_STATUS: frozenset({'step_id', 'status'}),
+        OverrideType.ROUTING: frozenset(
+            {'department_id', 'assigned_provider_id'},
+        ),
+    }
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    @classmethod
+    def validate_decision_payload(cls, override_type, staff_decision):
+        """Reject staff_decision keys that are not supported for the type."""
+        allowed = cls.ALLOWED_DECISION_KEYS.get(override_type)
+        if allowed is None:
+            raise ValidationError(
+                f"Unsupported override type '{override_type}'."
+            )
+        unknown = sorted(set(staff_decision) - allowed)
+        if unknown:
+            raise ValidationError(
+                'Unknown staff_decision key(s) for {}: {}.'.format(
+                    override_type, ', '.join(unknown),
+                )
+            )
+
+    @staticmethod
+    def _get_or_error(model, pk, label):
+        try:
+            return model.objects.get(pk=pk)
+        except model.DoesNotExist:
+            raise ValidationError(f"Unknown {label} '{pk}'.")
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+    @classmethod
+    def record_decision(cls, *, visit, staff, override_type, decision_type,
+                        system_recommendation, staff_decision, reason,
+                        apply_decision=True, related_classification=None,
+                        related_wait_estimate=None, related_flow_plan=None,
+                        related_step=None, now=None):
+        """Record an accept/override decision and optionally apply it.
+
+        The reason is mandatory for every decision, including accepts. When
+        ``apply_decision`` is true, the decision is applied in the same
+        transaction, so a failed application also rolls back the record.
+        """
+        now = now or timezone.now()
+
+        if (decision_type == cls.DecisionType.OVERRIDE_RECOMMENDATION
+                and isinstance(staff_decision, dict)):
+            cls.validate_decision_payload(override_type, staff_decision)
+
+        with transaction.atomic():
+            override = StaffOverride(
+                visit=visit,
+                staff=staff,
+                override_type=override_type,
+                decision_type=decision_type,
+                system_recommendation=system_recommendation,
+                staff_decision=staff_decision,
+                reason=reason,
+                related_classification=related_classification,
+                related_wait_estimate=related_wait_estimate,
+                related_flow_plan=related_flow_plan,
+                related_step=related_step,
+            )
+            override.full_clean()
+            override.save()
+
+            log_action(
+                actor=staff,
+                action='STAFF_OVERRIDE_RECORDED',
+                target=override,
+                description=(
+                    f'{override.get_decision_type_display()} recorded for '
+                    f'visit {visit.visit_code} ({override_type}).'
+                ),
+                metadata={
+                    'visit_code': visit.visit_code,
+                    'override_type': override_type,
+                    'decision_type': decision_type,
+                    'applied': override.applied,
+                    'apply_requested': apply_decision,
+                    'system_recommendation': system_recommendation,
+                    'staff_decision': staff_decision,
+                    'related_classification_id': (
+                        related_classification.pk if related_classification else None
+                    ),
+                    'related_wait_estimate_id': (
+                        related_wait_estimate.pk if related_wait_estimate else None
+                    ),
+                    'related_flow_plan_id': (
+                        related_flow_plan.pk if related_flow_plan else None
+                    ),
+                    'related_step_id': (
+                        related_step.pk if related_step else None
+                    ),
+                },
+            )
+
+            if apply_decision:
+                cls.apply_override(override, now=now)
+
+        return override
+
+    @classmethod
+    def apply_override(cls, override, now=None):
+        """Apply a recorded decision that has not been applied yet.
+
+        Raises ``ValidationError`` when the override was already applied:
+        re-applying is a workflow error worth surfacing rather than hiding
+        behind a silent no-op. Accept decisions mark the record applied
+        without changing the visit.
+        """
+        if override.applied:
+            raise ValidationError('This override has already been applied.')
+        now = now or timezone.now()
+        visit = override.visit
+        decision = (override.staff_decision
+                    if isinstance(override.staff_decision, dict) else {})
+
+        with transaction.atomic():
+            if override.decision_type == cls.DecisionType.OVERRIDE_RECOMMENDATION:
+                cls.validate_decision_payload(override.override_type, decision)
+                handlers = {
+                    cls.OverrideType.LANE_CLASSIFICATION: cls._apply_lane_classification,
+                    cls.OverrideType.PRIORITY_SCORE: cls._apply_priority_score,
+                    cls.OverrideType.WAIT_TIME_ESTIMATE: cls._apply_wait_time_estimate,
+                    cls.OverrideType.FLOW_PLAN: cls._apply_flow_plan,
+                    cls.OverrideType.STEP_STATUS: cls._apply_step_status,
+                    cls.OverrideType.ROUTING: cls._apply_routing,
+                }
+                handlers[override.override_type](override, visit, decision, now)
+            # ACCEPT_RECOMMENDATION confirms the system output: no change.
+
+            override.applied = True
+            override.applied_at = now
+            override.full_clean()
+            override.save()
+
+            log_action(
+                actor=override.staff,
+                action='STAFF_OVERRIDE_APPLIED',
+                target=override,
+                description=(
+                    f'{override.get_decision_type_display()} applied for '
+                    f'visit {visit.visit_code} ({override.override_type}).'
+                ),
+                metadata={
+                    'visit_code': visit.visit_code,
+                    'override_type': override.override_type,
+                    'decision_type': override.decision_type,
+                    'applied': True,
+                    'staff_decision': override.staff_decision,
+                },
+            )
+
+        return override
+
+    # ------------------------------------------------------------------
+    # Application handlers (one per override type)
+    # ------------------------------------------------------------------
+    @classmethod
+    def _apply_lane_classification(cls, override, visit, decision, now):
+        if 'service_lane_id' not in decision:
+            raise ValidationError(
+                'LANE_CLASSIFICATION override requires service_lane_id.'
+            )
+        lane = cls._get_or_error(ServiceLane, decision['service_lane_id'],
+                                 'service_lane_id')
+        visit.service_lane = lane
+        if 'urgency_hint' in decision:
+            valid_hints = {value for value, _ in PatientVisit.UrgencyHint.choices}
+            if decision['urgency_hint'] not in valid_hints:
+                raise ValidationError(
+                    f"Unknown urgency_hint '{decision['urgency_hint']}'."
+                )
+            visit.urgency_hint = decision['urgency_hint']
+        if 'department_id' in decision:
+            visit.department = cls._get_or_error(
+                Department, decision['department_id'], 'department_id',
+            )
+        visit.full_clean()
+        visit.save()
+
+    @classmethod
+    def _apply_priority_score(cls, override, visit, decision, now):
+        value = decision.get('priority_score')
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise ValidationError(
+                'priority_score must be a non-negative integer.'
+            )
+        visit.priority_score = value
+        visit.full_clean()
+        visit.save()
+        entries = QueueEntry.objects.filter(
+            visit=visit, state__in=QueueEntry.ACTIVE_STATES,
+        )
+        for entry in entries:
+            entry.priority_score = value
+            entry.full_clean()
+            entry.save()
+
+    @classmethod
+    def _apply_wait_time_estimate(cls, override, visit, decision, now):
+        required = ('queue_wait_minutes', 'service_minutes', 'total_minutes')
+        missing = [key for key in required if key not in decision]
+        if missing:
+            raise ValidationError(
+                'WAIT_TIME_ESTIMATE override requires: {}.'.format(
+                    ', '.join(missing),
+                )
+            )
+        estimate = WaitTimeEstimate(
+            visit=visit,
+            department=visit.department,
+            queue_wait_minutes=decision['queue_wait_minutes'],
+            service_minutes=decision['service_minutes'],
+            total_minutes=decision['total_minutes'],
+            method=WaitTimeEstimate.Method.MANUAL_OVERRIDE,
+            inputs={
+                'source': 'staff_override',
+                'staff': override.staff.username,
+                'override_reason': override.reason,
+            },
+            created_by=override.staff,
+        )
+        estimate.full_clean()
+        estimate.save()
+
+    @classmethod
+    def _apply_flow_plan(cls, override, visit, decision, now):
+        if decision.get('regenerate'):
+            DiagnosticFlowService.generate_flow_plan(
+                visit,
+                generated_by=override.staff,
+                replace_existing=decision.get('replace_existing', True),
+            )
+        # regenerate=false records the decision without changing the plan.
+
+    @classmethod
+    def _apply_step_status(cls, override, visit, decision, now):
+        step = override.related_step
+        if step is None:
+            if 'step_id' not in decision:
+                raise ValidationError(
+                    'STEP_STATUS override requires step_id or related_step.'
+                )
+            step = cls._get_or_error(DiagnosticStep, decision['step_id'],
+                                     'step_id')
+        if step.flow_plan.visit_id != visit.pk:
+            raise ValidationError('Step does not belong to this visit.')
+        if 'status' not in decision:
+            raise ValidationError('STEP_STATUS override requires status.')
+        DiagnosticFlowService.advance_step(
+            step, decision['status'], actor=override.staff, now=now,
+        )
+
+    @classmethod
+    def _apply_routing(cls, override, visit, decision, now):
+        department = None
+        provider = None
+        if 'department_id' in decision:
+            department = cls._get_or_error(
+                Department, decision['department_id'], 'department_id',
+            )
+        if 'assigned_provider_id' in decision:
+            provider = cls._get_or_error(
+                Provider, decision['assigned_provider_id'],
+                'assigned_provider_id',
+            )
+        if department is None and provider is None:
+            raise ValidationError(
+                'ROUTING override requires department_id or '
+                'assigned_provider_id.'
+            )
+        if (provider is not None and department is not None
+                and provider.department_id != department.pk):
+            raise ValidationError(
+                'Assigned provider must belong to the selected department.'
+            )
+        if provider is not None and department is None:
+            if (visit.department_id
+                    and provider.department_id != visit.department_id):
+                raise ValidationError(
+                    'Provider does not belong to the visit department; '
+                    'include department_id to reroute.'
+                )
+            department = provider.department
+        if department is not None:
+            visit.department = department
+        if provider is not None:
+            visit.assigned_provider = provider
+        visit.full_clean()
+        visit.save()
+        # Existing queue entries are intentionally not rerouted here: moving
+        # an active entry between departments would bypass queue fairness and
+        # the active-entry uniqueness rules. Staff re-enqueue the visit in the
+        # new department through the normal queue workflow.

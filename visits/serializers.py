@@ -1,11 +1,15 @@
+from django.contrib.auth import get_user_model
+
 from rest_framework import serializers
 
 from catalog.models import Department, ServiceLane
 
 from .models import (
-    ClassificationResult, DiagnosticStep, QueueEntry, VisitFlowPlan,
-    WaitTimeEstimate,
+    ClassificationResult, DiagnosticStep, QueueEntry, StaffOverride,
+    VisitFlowPlan, WaitTimeEstimate,
 )
+
+User = get_user_model()
 
 
 class ServiceLaneSummarySerializer(serializers.ModelSerializer):
@@ -134,3 +138,73 @@ class AdvanceStepRequestSerializer(serializers.Serializer):
     """Validate the request body of the step-advance endpoint."""
 
     status = serializers.ChoiceField(choices=DiagnosticStep.Status.choices)
+
+
+class StaffSummarySerializer(serializers.ModelSerializer):
+    """Compact staff-user representation for embedding in API responses."""
+
+    class Meta:
+        model = User
+        fields = ['id', 'username']
+        read_only_fields = fields
+
+
+class StaffOverrideSerializer(serializers.ModelSerializer):
+    """Serialize a recorded staff accept/override decision."""
+
+    visit_code = serializers.CharField(source='visit.visit_code', read_only=True)
+    staff = StaffSummarySerializer(read_only=True)
+
+    class Meta:
+        model = StaffOverride
+        fields = [
+            'id', 'visit', 'visit_code', 'override_type', 'decision_type',
+            'system_recommendation', 'staff_decision', 'reason', 'applied',
+            'applied_at', 'staff', 'related_classification',
+            'related_wait_estimate', 'related_flow_plan', 'related_step',
+            'created_at',
+        ]
+        read_only_fields = fields
+
+
+class StaffOverrideCreateSerializer(serializers.Serializer):
+    """Validate the request body of the override-creation endpoint."""
+
+    override_type = serializers.ChoiceField(
+        choices=StaffOverride.OverrideType.choices,
+    )
+    decision_type = serializers.ChoiceField(
+        choices=StaffOverride.DecisionType.choices,
+    )
+    system_recommendation = serializers.JSONField()
+    staff_decision = serializers.JSONField()
+    reason = serializers.CharField()
+    apply_decision = serializers.BooleanField(required=False, default=True)
+    related_classification = serializers.PrimaryKeyRelatedField(
+        queryset=ClassificationResult.objects.all(), required=False,
+        allow_null=True,
+    )
+    related_wait_estimate = serializers.PrimaryKeyRelatedField(
+        queryset=WaitTimeEstimate.objects.all(), required=False,
+        allow_null=True,
+    )
+    related_flow_plan = serializers.PrimaryKeyRelatedField(
+        queryset=VisitFlowPlan.objects.all(), required=False, allow_null=True,
+    )
+    related_step = serializers.PrimaryKeyRelatedField(
+        queryset=DiagnosticStep.objects.all(), required=False, allow_null=True,
+    )
+
+    @staticmethod
+    def _validate_snapshot(value, label):
+        if not isinstance(value, dict) or not value:
+            raise serializers.ValidationError(
+                f'{label} must be a non-empty object.'
+            )
+        return value
+
+    def validate_system_recommendation(self, value):
+        return self._validate_snapshot(value, 'system_recommendation')
+
+    def validate_staff_decision(self, value):
+        return self._validate_snapshot(value, 'staff_decision')

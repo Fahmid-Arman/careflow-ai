@@ -18,11 +18,11 @@ from catalog.models import Department, Provider, ServiceLane
 from patients.models import Patient
 from visits.models import (
     ClassificationResult, DiagnosticStep, PatientVisit, QueueEntry,
-    VisitFlowPlan, WaitTimeEstimate,
+    StaffOverride, VisitFlowPlan, WaitTimeEstimate,
 )
 from visits.services import (
-    ClassificationService, DiagnosticFlowService, PriorityQueueService,
-    VisitService, WaitTimeService,
+    ClassificationService, DiagnosticFlowService, OverrideService,
+    PriorityQueueService, VisitService, WaitTimeService,
 )
 
 User = get_user_model()
@@ -1900,6 +1900,537 @@ class AdvanceStepAPITests(TestCase):
         self.assertIsNotNone(data['started_at'])
         self.assertIsNone(data['completed_at'])
         self.assertEqual(data['visit_code'], self.visit.visit_code)
+
+
+# ---------------------------------------------------------------------------
+# Override helpers
+# ---------------------------------------------------------------------------
+def make_staff(username='override_officer', role=None):
+    return User.objects.create_user(
+        username=username, password='pass123',
+        role=role or User.Role.SUPPORT_OFFICER,
+    )
+
+
+def make_classification(visit, lane, **kwargs):
+    return ClassificationResult.objects.create(
+        visit=visit, predicted_lane=lane, confidence=Decimal('0.8'),
+        explanation={'rule': 'test_rule'}, **kwargs,
+    )
+
+
+def make_wait_estimate(visit, **kwargs):
+    defaults = {
+        'queue_wait_minutes': 5, 'service_minutes': 10, 'total_minutes': 15,
+        'inputs': {'patients_ahead': 1},
+    }
+    defaults.update(kwargs)
+    return WaitTimeEstimate.objects.create(visit=visit, **defaults)
+
+
+# ============================================================
+# StaffOverride model
+# ============================================================
+
+class StaffOverrideModelTests(TestCase):
+
+    def setUp(self):
+        self.patient = make_patient()
+        self.lane = make_service_lane()
+        self.visit = make_intake_visit(self.patient, 'Operational intake note')
+        self.staff = make_staff()
+
+    def make_override(self, **kwargs):
+        defaults = {
+            'visit': self.visit,
+            'staff': self.staff,
+            'override_type': StaffOverride.OverrideType.LANE_CLASSIFICATION,
+            'decision_type': StaffOverride.DecisionType.OVERRIDE_RECOMMENDATION,
+            'system_recommendation': {'service_lane_code': 'GENERAL_CONSULTATION'},
+            'staff_decision': {'service_lane_id': self.lane.pk},
+            'reason': 'Front-desk review indicates different routing.',
+        }
+        defaults.update(kwargs)
+        return StaffOverride(**defaults)
+
+    def test_can_create_valid_accept_decision(self):
+        snapshot = {'service_lane_code': 'GENERAL_CONSULTATION'}
+        override = self.make_override(
+            decision_type=StaffOverride.DecisionType.ACCEPT_RECOMMENDATION,
+            system_recommendation=snapshot,
+            staff_decision=snapshot,
+        )
+        override.full_clean()
+        override.save()
+        self.assertFalse(override.applied)
+        self.assertIsNone(override.applied_at)
+
+    def test_can_create_valid_override_decision(self):
+        override = self.make_override()
+        override.full_clean()
+        override.save()
+        self.assertEqual(
+            override.decision_type,
+            StaffOverride.DecisionType.OVERRIDE_RECOMMENDATION,
+        )
+
+    def test_reason_cannot_be_blank(self):
+        override = self.make_override(reason='   ')
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_system_recommendation_cannot_be_empty(self):
+        override = self.make_override(system_recommendation={})
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_staff_decision_cannot_be_empty(self):
+        override = self.make_override(staff_decision={})
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_override_must_differ_from_recommendation(self):
+        snapshot = {'service_lane_id': self.lane.pk}
+        override = self.make_override(
+            system_recommendation=snapshot, staff_decision=dict(snapshot),
+        )
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_applied_true_requires_applied_at(self):
+        override = self.make_override(applied=True, applied_at=None)
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_applied_false_requires_applied_at_null(self):
+        override = self.make_override(applied=False,
+                                      applied_at=timezone.now())
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_related_classification_must_match_visit(self):
+        other_visit = make_intake_visit(self.patient, 'Other note',
+                                        visit_code='CFV-000099')
+        classification = make_classification(other_visit, self.lane)
+        override = self.make_override(related_classification=classification)
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_related_wait_estimate_must_match_visit(self):
+        other_visit = make_intake_visit(self.patient, 'Other note',
+                                        visit_code='CFV-000099')
+        estimate = make_wait_estimate(other_visit)
+        override = self.make_override(related_wait_estimate=estimate)
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_related_flow_plan_must_match_visit(self):
+        other_visit = make_intake_visit(self.patient, 'Other note',
+                                        visit_code='CFV-000099')
+        plan = make_flow_plan(other_visit)
+        override = self.make_override(related_flow_plan=plan)
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_related_step_must_match_visit(self):
+        other_visit = make_intake_visit(self.patient, 'Other note',
+                                        visit_code='CFV-000099')
+        plan = make_flow_plan(other_visit)
+        step = make_step(plan)
+        override = self.make_override(related_step=step)
+        with self.assertRaises(ValidationError):
+            override.full_clean()
+
+    def test_str_is_useful(self):
+        override = self.make_override()
+        override.save()
+        text = str(override)
+        self.assertIn(self.visit.visit_code, text)
+        self.assertIn('LANE_CLASSIFICATION', text)
+        self.assertIn('OVERRIDE_RECOMMENDATION', text)
+        self.assertIn(self.staff.username, text)
+
+
+# ============================================================
+# OverrideService
+# ============================================================
+
+class OverrideServiceTests(TestCase):
+
+    def setUp(self):
+        self.patient = make_patient()
+        self.lanes = make_all_lanes()
+        self.dept = make_department()
+        self.staff = make_staff()
+        self.now = timezone.now()
+        self.general = self.lanes[ServiceLane.Code.GENERAL_CONSULTATION]
+        self.follow_up = self.lanes[ServiceLane.Code.FOLLOW_UP_VISIT]
+        self.visit = make_intake_visit(
+            self.patient, 'Operational intake note',
+            service_lane=self.general, department=self.dept,
+        )
+
+    def record(self, **kwargs):
+        defaults = {
+            'visit': self.visit,
+            'staff': self.staff,
+            'override_type': StaffOverride.OverrideType.LANE_CLASSIFICATION,
+            'decision_type': StaffOverride.DecisionType.OVERRIDE_RECOMMENDATION,
+            'system_recommendation': {'service_lane_code': self.general.code},
+            'staff_decision': {'service_lane_id': self.follow_up.pk},
+            'reason': 'Front-desk review indicates a follow-up visit.',
+            'now': self.now,
+        }
+        defaults.update(kwargs)
+        return OverrideService.record_decision(**defaults)
+
+    def test_accept_recorded_with_mandatory_reason(self):
+        snapshot = {'service_lane_code': self.general.code}
+        override = self.record(
+            decision_type=StaffOverride.DecisionType.ACCEPT_RECOMMENDATION,
+            system_recommendation=snapshot,
+            staff_decision=dict(snapshot),
+        )
+        self.assertTrue(override.applied)
+        self.assertEqual(override.applied_at, self.now)
+        self.visit.refresh_from_db()
+        # Accepting confirms the recommendation without changing the visit.
+        self.assertEqual(self.visit.service_lane, self.general)
+
+    def test_blank_reason_rejected(self):
+        with self.assertRaises(ValidationError):
+            self.record(reason='   ')
+        self.assertEqual(StaffOverride.objects.count(), 0)
+
+    def test_override_recorded_and_applied(self):
+        override = self.record()
+        self.assertTrue(override.applied)
+        self.assertEqual(override.applied_at, self.now)
+
+    def test_apply_decision_false_records_without_changes(self):
+        override = self.record(apply_decision=False)
+        self.assertFalse(override.applied)
+        self.assertIsNone(override.applied_at)
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.service_lane, self.general)
+
+    def test_lane_override_updates_service_lane(self):
+        self.record()
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.service_lane, self.follow_up)
+
+    def test_lane_override_updates_urgency_and_department(self):
+        other_dept = make_department(code='OTHER_DEPT', name='Other')
+        self.record(staff_decision={
+            'service_lane_id': self.follow_up.pk,
+            'urgency_hint': 'HIGH',
+            'department_id': other_dept.pk,
+        })
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.urgency_hint, PatientVisit.UrgencyHint.HIGH)
+        self.assertEqual(self.visit.department, other_dept)
+
+    def test_priority_override_updates_visit_score(self):
+        self.record(
+            override_type=StaffOverride.OverrideType.PRIORITY_SCORE,
+            system_recommendation={'priority_score': 45},
+            staff_decision={'priority_score': 88},
+        )
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.priority_score, 88)
+
+    def test_priority_override_updates_active_queue_entry(self):
+        entry = QueueEntry.objects.create(visit=self.visit,
+                                          department=self.dept)
+        self.record(
+            override_type=StaffOverride.OverrideType.PRIORITY_SCORE,
+            system_recommendation={'priority_score': 45},
+            staff_decision={'priority_score': 88},
+        )
+        entry.refresh_from_db()
+        self.assertEqual(entry.priority_score, 88)
+
+    def test_negative_priority_rejected(self):
+        with self.assertRaises(ValidationError):
+            self.record(
+                override_type=StaffOverride.OverrideType.PRIORITY_SCORE,
+                system_recommendation={'priority_score': 45},
+                staff_decision={'priority_score': -5},
+            )
+        self.assertEqual(StaffOverride.objects.count(), 0)
+
+    def test_wait_estimate_override_creates_manual_snapshot(self):
+        self.record(
+            override_type=StaffOverride.OverrideType.WAIT_TIME_ESTIMATE,
+            system_recommendation={'total_minutes': 20},
+            staff_decision={
+                'queue_wait_minutes': 30,
+                'service_minutes': 15,
+                'total_minutes': 45,
+            },
+        )
+        estimate = WaitTimeEstimate.objects.get(visit=self.visit)
+        self.assertEqual(estimate.method,
+                         WaitTimeEstimate.Method.MANUAL_OVERRIDE)
+        self.assertEqual(estimate.total_minutes, 45)
+        self.assertEqual(estimate.created_by, self.staff)
+        self.assertEqual(estimate.inputs['source'], 'staff_override')
+
+    def test_flow_plan_regenerate_override_creates_plan(self):
+        self.record(
+            override_type=StaffOverride.OverrideType.FLOW_PLAN,
+            system_recommendation={'plan': 'none'},
+            staff_decision={'regenerate': True},
+        )
+        plan = VisitFlowPlan.objects.get(visit=self.visit)
+        self.assertEqual(plan.steps.count(), 2)
+        self.assertEqual(plan.generated_by, self.staff)
+
+    def test_flow_plan_without_regenerate_records_only(self):
+        override = self.record(
+            override_type=StaffOverride.OverrideType.FLOW_PLAN,
+            system_recommendation={'plan': 'keep'},
+            staff_decision={'regenerate': False},
+        )
+        self.assertTrue(override.applied)
+        self.assertFalse(VisitFlowPlan.objects.filter(visit=self.visit).exists())
+
+    def test_step_status_override_advances_step(self):
+        plan = DiagnosticFlowService.generate_flow_plan(self.visit)
+        step = plan.steps.first()
+        self.record(
+            override_type=StaffOverride.OverrideType.STEP_STATUS,
+            system_recommendation={'status': 'PENDING'},
+            staff_decision={'step_id': step.pk, 'status': 'IN_PROGRESS'},
+        )
+        step.refresh_from_db()
+        self.assertEqual(step.status, DiagnosticStep.Status.IN_PROGRESS)
+
+    def test_invalid_step_transition_rejected(self):
+        plan = DiagnosticFlowService.generate_flow_plan(self.visit)
+        step = plan.steps.first()
+        with self.assertRaises(ValidationError):
+            self.record(
+                override_type=StaffOverride.OverrideType.STEP_STATUS,
+                system_recommendation={'status': 'PENDING'},
+                staff_decision={'step_id': step.pk, 'status': 'DONE'},
+            )
+        # The whole decision rolls back: no override row remains.
+        self.assertEqual(StaffOverride.objects.count(), 0)
+
+    def test_routing_override_updates_department_and_provider(self):
+        other_dept = make_department(code='ROUTE_DEPT', name='Route Dept')
+        provider = make_provider(other_dept, username='route_provider')
+        self.record(
+            override_type=StaffOverride.OverrideType.ROUTING,
+            system_recommendation={'department_id': self.dept.pk},
+            staff_decision={
+                'department_id': other_dept.pk,
+                'assigned_provider_id': provider.pk,
+            },
+        )
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.department, other_dept)
+        self.assertEqual(self.visit.assigned_provider, provider)
+
+    def test_routing_provider_department_mismatch_rejected(self):
+        other_dept = make_department(code='ROUTE_DEPT', name='Route Dept')
+        provider = make_provider(self.dept, username='mismatch_provider')
+        with self.assertRaises(ValidationError):
+            self.record(
+                override_type=StaffOverride.OverrideType.ROUTING,
+                system_recommendation={'department_id': self.dept.pk},
+                staff_decision={
+                    'department_id': other_dept.pk,
+                    'assigned_provider_id': provider.pk,
+                },
+            )
+
+    def test_unknown_staff_decision_key_rejected(self):
+        with self.assertRaises(ValidationError):
+            self.record(staff_decision={
+                'service_lane_id': self.follow_up.pk,
+                'bogus_key': 1,
+            })
+
+    def test_related_object_mismatch_rejected(self):
+        other_visit = make_intake_visit(self.patient, 'Other note',
+                                        visit_code='CFV-000099')
+        classification = make_classification(other_visit, self.general)
+        with self.assertRaises(ValidationError):
+            self.record(related_classification=classification)
+
+    def test_apply_override_rejects_already_applied(self):
+        override = self.record()
+        with self.assertRaises(ValidationError):
+            OverrideService.apply_override(override, now=self.now)
+
+    def test_record_then_apply_later(self):
+        override = self.record(apply_decision=False)
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.service_lane, self.general)
+        OverrideService.apply_override(override, now=self.now)
+        override.refresh_from_db()
+        self.visit.refresh_from_db()
+        self.assertTrue(override.applied)
+        self.assertEqual(self.visit.service_lane, self.follow_up)
+
+    def test_audit_logs_created(self):
+        self.record()
+        self.assertTrue(
+            AuditLog.objects.filter(action='STAFF_OVERRIDE_RECORDED').exists()
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(action='STAFF_OVERRIDE_APPLIED').exists()
+        )
+
+
+# ============================================================
+# Staff override API
+# ============================================================
+
+class StaffOverrideAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.patient = make_patient()
+        self.lanes = make_all_lanes()
+        self.dept = make_department()
+        self.general = self.lanes[ServiceLane.Code.GENERAL_CONSULTATION]
+        self.follow_up = self.lanes[ServiceLane.Code.FOLLOW_UP_VISIT]
+        self.visit = make_intake_visit(
+            self.patient, 'Operational intake note',
+            service_lane=self.general, department=self.dept,
+        )
+        self.url = reverse('api:visit_overrides', args=[self.visit.pk])
+        self.staff = make_staff('api_override_advisor', role=User.Role.ADVISOR)
+
+    def lane_payload(self, **kwargs):
+        payload = {
+            'override_type': 'LANE_CLASSIFICATION',
+            'decision_type': 'OVERRIDE_RECOMMENDATION',
+            'system_recommendation': {'service_lane_code': self.general.code},
+            'staff_decision': {'service_lane_id': self.follow_up.pk},
+            'reason': 'Front-desk review indicates a follow-up visit.',
+            'apply_decision': True,
+        }
+        payload.update(kwargs)
+        return payload
+
+    def test_anonymous_post_denied(self):
+        response = self.client.post(self.url, self.lane_payload(),
+                                    format='json')
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+    def test_student_post_denied(self):
+        student = make_staff('override_student', role=User.Role.STUDENT)
+        self.client.force_authenticate(user=student)
+        response = self.client.post(self.url, self.lane_payload(),
+                                    format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_staff_can_create_override(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, self.lane_payload(),
+                                    format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(StaffOverride.objects.count(), 1)
+
+    def test_blank_reason_returns_400(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(
+            self.url, self.lane_payload(reason='   '), format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_empty_system_recommendation_returns_400(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(
+            self.url, self.lane_payload(system_recommendation={}),
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_empty_staff_decision_returns_400(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(
+            self.url, self.lane_payload(staff_decision={}), format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_lane_override_applies_visit_update(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, self.lane_payload(),
+                                    format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.service_lane, self.follow_up)
+
+    def test_priority_override_applies_priority_update(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, self.lane_payload(
+            override_type='PRIORITY_SCORE',
+            system_recommendation={'priority_score': 45},
+            staff_decision={'priority_score': 77},
+        ), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.visit.refresh_from_db()
+        self.assertEqual(self.visit.priority_score, 77)
+
+    def test_response_shape(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, self.lane_payload(),
+                                    format='json')
+        data = response.data
+        for key in ('id', 'visit', 'visit_code', 'override_type',
+                    'decision_type', 'system_recommendation', 'staff_decision',
+                    'reason', 'applied', 'applied_at', 'staff', 'created_at'):
+            self.assertIn(key, data)
+        self.assertEqual(data['visit'], self.visit.pk)
+        self.assertEqual(data['visit_code'], self.visit.visit_code)
+        self.assertTrue(data['applied'])
+        self.assertIsNotNone(data['applied_at'])
+        self.assertEqual(data['staff']['id'], self.staff.pk)
+        self.assertEqual(data['staff']['username'], self.staff.username)
+
+    def test_related_object_mismatch_returns_400(self):
+        other_visit = make_intake_visit(self.patient, 'Other note',
+                                        visit_code='CFV-000099')
+        classification = make_classification(other_visit, self.general)
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, self.lane_payload(
+            related_classification=classification.pk,
+        ), format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_get_history_returns_ordered_results(self):
+        self.client.force_authenticate(user=self.staff)
+        first = self.client.post(self.url, self.lane_payload(
+            apply_decision=False,
+        ), format='json')
+        second = self.client.post(self.url, self.lane_payload(
+            override_type='PRIORITY_SCORE',
+            system_recommendation={'priority_score': 45},
+            staff_decision={'priority_score': 60},
+            apply_decision=False,
+        ), format='json')
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 2)
+        result_ids = [item['id'] for item in response.data['results']]
+        # Newest first.
+        self.assertEqual(result_ids[0], second.data['id'])
+        self.assertEqual(result_ids[1], first.data['id'])
+
+    def test_get_anonymous_denied(self):
+        response = self.client.get(self.url)
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
 
 
 # ============================================================

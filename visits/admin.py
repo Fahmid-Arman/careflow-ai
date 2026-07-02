@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from .models import (
     ClassificationResult, DiagnosticStep, PatientVisit, QueueEntry,
-    VisitFlowPlan, WaitTimeEstimate,
+    StaffOverride, VisitFlowPlan, WaitTimeEstimate,
 )
 
 
@@ -93,4 +93,20 @@ class DiagnosticStepAdmin(admin.ModelAdmin):
     search_fields = ('flow_plan__visit__visit_code', 'label')
     ordering = ('flow_plan', 'sequence')
     autocomplete_fields = ('flow_plan', 'department', 'queue_entry')
+    readonly_fields = ('created_at', 'updated_at')
+
+
+@admin.register(StaffOverride)
+class StaffOverrideAdmin(admin.ModelAdmin):
+    list_display = (
+        'visit', 'override_type', 'decision_type', 'staff', 'applied',
+        'applied_at', 'created_at',
+    )
+    list_filter = ('override_type', 'decision_type', 'applied')
+    search_fields = ('visit__visit_code', 'staff__username', 'reason')
+    ordering = ('-created_at',)
+    autocomplete_fields = (
+        'visit', 'staff', 'related_classification', 'related_wait_estimate',
+        'related_flow_plan', 'related_step',
+    )
     readonly_fields = ('created_at', 'updated_at')

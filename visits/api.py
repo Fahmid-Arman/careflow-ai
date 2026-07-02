@@ -9,7 +9,9 @@ from rest_framework.views import APIView
 
 from catalog.models import Department, ServiceLane
 
-from .models import DiagnosticStep, PatientVisit, QueueEntry, WaitTimeEstimate
+from .models import (
+    DiagnosticStep, PatientVisit, QueueEntry, StaffOverride, WaitTimeEstimate,
+)
 from .permissions import IsClinicStaff
 from .serializers import (
     AdvanceStepRequestSerializer,
@@ -18,13 +20,15 @@ from .serializers import (
     DiagnosticStepSerializer,
     FlowPlanRequestSerializer,
     OrderedQueueItemSerializer,
+    StaffOverrideCreateSerializer,
+    StaffOverrideSerializer,
     VisitFlowPlanSerializer,
     WaitEstimateRequestSerializer,
     WaitTimeEstimateSerializer,
 )
 from .services import (
-    ClassificationService, DiagnosticFlowService, PriorityQueueService,
-    WaitTimeService,
+    ClassificationService, DiagnosticFlowService, OverrideService,
+    PriorityQueueService, WaitTimeService,
 )
 
 
@@ -193,3 +197,46 @@ class AdvanceDiagnosticStepView(APIView):
 
         serializer = DiagnosticStepSerializer(step)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class StaffOverrideView(APIView):
+    """Record staff accept/override decisions and list a visit's history."""
+
+    permission_classes = [IsAuthenticated, IsClinicStaff]
+
+    def post(self, request, visit_id):
+        visit = get_object_or_404(PatientVisit, pk=visit_id)
+        request_serializer = StaffOverrideCreateSerializer(data=request.data)
+        request_serializer.is_valid(raise_exception=True)
+        params = request_serializer.validated_data
+
+        try:
+            override = OverrideService.record_decision(
+                visit=visit,
+                staff=request.user,
+                override_type=params['override_type'],
+                decision_type=params['decision_type'],
+                system_recommendation=params['system_recommendation'],
+                staff_decision=params['staff_decision'],
+                reason=params['reason'],
+                apply_decision=params['apply_decision'],
+                related_classification=params.get('related_classification'),
+                related_wait_estimate=params.get('related_wait_estimate'),
+                related_flow_plan=params.get('related_flow_plan'),
+                related_step=params.get('related_step'),
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.messages)
+
+        serializer = StaffOverrideSerializer(override)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def get(self, request, visit_id):
+        visit = get_object_or_404(PatientVisit, pk=visit_id)
+        overrides = (
+            StaffOverride.objects
+            .filter(visit=visit)
+            .select_related('staff', 'visit')
+        )
+        serializer = StaffOverrideSerializer(overrides, many=True)
+        return Response({'count': overrides.count(), 'results': serializer.data})

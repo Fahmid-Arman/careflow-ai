@@ -441,6 +441,7 @@ class WaitTimeEstimate(models.Model):
 
     class Method(models.TextChoices):
         DETERMINISTIC_V1 = 'DETERMINISTIC_V1', 'Deterministic v1'
+        MANUAL_OVERRIDE  = 'MANUAL_OVERRIDE',  'Manual Override'
 
     visit = models.ForeignKey(
         PatientVisit,
@@ -763,3 +764,184 @@ class DiagnosticStep(models.Model):
 
     def __str__(self):
         return f'{self.flow_plan.visit.visit_code} — {self.sequence}. {self.label}'
+
+
+class StaffOverride(models.Model):
+    """A staff accept/override decision for a system recommendation.
+
+    Every decision stores the system recommendation snapshot, the staff
+    decision snapshot, a mandatory human reason, who decided, and whether the
+    decision was applied. This is the accountability record for all
+    operational recommendations (service lane, priority, wait time, flow plan,
+    step status, routing).
+    """
+
+    class OverrideType(models.TextChoices):
+        LANE_CLASSIFICATION = 'LANE_CLASSIFICATION', 'Lane Classification'
+        PRIORITY_SCORE      = 'PRIORITY_SCORE',      'Priority Score'
+        WAIT_TIME_ESTIMATE  = 'WAIT_TIME_ESTIMATE',  'Wait Time Estimate'
+        FLOW_PLAN           = 'FLOW_PLAN',           'Flow Plan'
+        STEP_STATUS         = 'STEP_STATUS',         'Step Status'
+        ROUTING             = 'ROUTING',             'Routing'
+
+    class DecisionType(models.TextChoices):
+        ACCEPT_RECOMMENDATION   = 'ACCEPT_RECOMMENDATION',   'Accept Recommendation'
+        OVERRIDE_RECOMMENDATION = 'OVERRIDE_RECOMMENDATION', 'Override Recommendation'
+
+    visit = models.ForeignKey(
+        PatientVisit,
+        on_delete=models.CASCADE,
+        related_name='staff_overrides',
+        help_text='The visit this decision belongs to.',
+    )
+    staff = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='staff_overrides',
+        help_text='The staff user who made this decision.',
+    )
+    override_type = models.CharField(
+        max_length=20,
+        choices=OverrideType.choices,
+        help_text='Which kind of recommendation this decision is about.',
+    )
+    decision_type = models.CharField(
+        max_length=24,
+        choices=DecisionType.choices,
+        help_text='Whether staff accepted or overrode the recommendation.',
+    )
+    system_recommendation = models.JSONField(
+        help_text='Snapshot of what the system recommended.',
+    )
+    staff_decision = models.JSONField(
+        help_text='Snapshot of what the staff decided.',
+    )
+    reason = models.TextField(
+        help_text='Mandatory human explanation for this decision.',
+    )
+    applied = models.BooleanField(
+        default=False,
+        help_text='Whether the staff decision has been applied to the visit.',
+    )
+    applied_at = models.DateTimeField(null=True, blank=True)
+    related_classification = models.ForeignKey(
+        ClassificationResult,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='staff_overrides',
+        help_text='Classification result this decision reviews, if any.',
+    )
+    related_wait_estimate = models.ForeignKey(
+        WaitTimeEstimate,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='staff_overrides',
+        help_text='Wait-time estimate this decision reviews, if any.',
+    )
+    related_flow_plan = models.ForeignKey(
+        VisitFlowPlan,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='staff_overrides',
+        help_text='Flow plan this decision reviews, if any.',
+    )
+    related_step = models.ForeignKey(
+        DiagnosticStep,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='staff_overrides',
+        help_text='Flow-plan step this decision reviews, if any.',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Staff Override'
+        verbose_name_plural = 'Staff Overrides'
+        ordering = ['-created_at']
+        indexes = [
+            Index(fields=['visit', 'created_at'], name='sovr_visit_created_idx'),
+            Index(fields=['staff', 'created_at'], name='sovr_staff_created_idx'),
+            Index(fields=['override_type'], name='sovr_type_idx'),
+            Index(fields=['decision_type'], name='sovr_decision_idx'),
+            Index(fields=['applied'], name='sovr_applied_idx'),
+            Index(fields=['created_at'], name='sovr_created_idx'),
+        ]
+        constraints = [
+            CheckConstraint(
+                condition=~Q(reason=''),
+                name='sovr_reason_not_empty',
+            ),
+            CheckConstraint(
+                condition=(
+                    Q(applied=True, applied_at__isnull=False)
+                    | Q(applied=False, applied_at__isnull=True)
+                ),
+                name='sovr_applied_at_consistent',
+            ),
+        ]
+
+    def clean(self):
+        errors = {}
+
+        if not self.system_recommendation:
+            errors['system_recommendation'] = (
+                'System recommendation snapshot must not be empty.'
+            )
+        if not self.staff_decision:
+            errors['staff_decision'] = (
+                'Staff decision snapshot must not be empty.'
+            )
+        if not self.reason or not self.reason.strip():
+            errors['reason'] = 'A reason is required for every decision.'
+
+        if self.applied and self.applied_at is None:
+            errors['applied_at'] = 'applied_at must be set when applied is true.'
+        if not self.applied and self.applied_at is not None:
+            errors['applied_at'] = 'applied_at must be empty until the decision is applied.'
+
+        # An override must differ from the recommendation; identical snapshots
+        # should be recorded as an accept decision instead.
+        if (self.decision_type == self.DecisionType.OVERRIDE_RECOMMENDATION
+                and self.system_recommendation
+                and self.staff_decision == self.system_recommendation):
+            errors['staff_decision'] = (
+                'An override decision must differ from the system '
+                'recommendation; use an accept decision instead.'
+            )
+
+        # Related objects must belong to the same visit.
+        if self.visit_id:
+            if (self.related_classification_id
+                    and self.related_classification.visit_id != self.visit_id):
+                errors['related_classification'] = (
+                    'Related classification must belong to the same visit.'
+                )
+            if (self.related_wait_estimate_id
+                    and self.related_wait_estimate.visit_id != self.visit_id):
+                errors['related_wait_estimate'] = (
+                    'Related wait-time estimate must belong to the same visit.'
+                )
+            if (self.related_flow_plan_id
+                    and self.related_flow_plan.visit_id != self.visit_id):
+                errors['related_flow_plan'] = (
+                    'Related flow plan must belong to the same visit.'
+                )
+            if (self.related_step_id
+                    and self.related_step.flow_plan.visit_id != self.visit_id):
+                errors['related_step'] = (
+                    'Related step must belong to the same visit.'
+                )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return (
+            f'{self.visit.visit_code} — {self.override_type} — '
+            f'{self.decision_type} by {self.staff.username}'
+        )
