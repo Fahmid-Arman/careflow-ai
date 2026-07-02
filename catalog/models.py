@@ -162,10 +162,8 @@ class Provider(models.Model):
     Providers serve patients within a department.
     """
 
-    # Temporary mapping until the role-conversion phase introduces a dedicated
-    # provider/doctor role. For now, a Provider must be backed by a user with
-    # the current ADVISOR role; this check is revisited in that later phase.
-    PROVIDER_ROLE = 'ADVISOR'
+    # Providers must be backed by a user with the clinic PROVIDER role.
+    PROVIDER_ROLE = 'PROVIDER'
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
@@ -237,13 +235,10 @@ class Provider(models.Model):
 
     def clean(self):
         errors = {}
-        # Temporary role mapping: the dedicated provider role does not exist
-        # yet, so providers are backed by ADVISOR users during this phase.
         if self.user_id and hasattr(self.user, 'role'):
             if self.user.role != self.PROVIDER_ROLE:
                 errors['user'] = (
-                    'Provider.user must be a user with the ADVISOR role '
-                    '(temporary mapping until the provider role is introduced).'
+                    'Provider.user must be a user with the PROVIDER role.'
                 )
         if errors:
             raise ValidationError(errors)

@@ -14,7 +14,7 @@ User = get_user_model()
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def make_user(username, role=User.Role.ADVISOR, password='pass123'):
+def make_user(username, role=User.Role.PROVIDER, password='pass123'):
     return User.objects.create_user(username=username, password=password, role=role)
 
 
@@ -158,44 +158,50 @@ class ProviderModelTests(TestCase):
 
     def setUp(self):
         self.dept = make_department()
-        self.advisor = make_user('prov_advisor', role=User.Role.ADVISOR)
+        self.provider_user = make_user('prov_user', role=User.Role.PROVIDER)
 
     def test_can_create_valid_provider(self):
-        provider = Provider(user=self.advisor, department=self.dept, display_name='Dr. Rahman')
+        provider = Provider(user=self.provider_user, department=self.dept, display_name='Dr. Rahman')
         provider.full_clean()  # should not raise
         provider.save()
         self.assertEqual(provider.department, self.dept)
         self.assertEqual(provider.average_consultation_minutes, 10)
         self.assertEqual(provider.max_daily_visits, 30)
 
-    def test_rejects_non_advisor_user(self):
+    def test_rejects_non_provider_user(self):
         student = make_user('prov_student', role=User.Role.STUDENT)
         provider = Provider(user=student, department=self.dept)
         with self.assertRaises(ValidationError):
             provider.full_clean()
 
+    def test_rejects_legacy_advisor_user(self):
+        advisor = make_user('prov_legacy_advisor', role=User.Role.ADVISOR)
+        provider = Provider(user=advisor, department=self.dept)
+        with self.assertRaises(ValidationError):
+            provider.full_clean()
+
     def test_user_uniqueness_is_enforced(self):
-        Provider.objects.create(user=self.advisor, department=self.dept)
+        Provider.objects.create(user=self.provider_user, department=self.dept)
         with self.assertRaises(IntegrityError):
-            Provider.objects.create(user=self.advisor, department=self.dept)
+            Provider.objects.create(user=self.provider_user, department=self.dept)
 
     def test_average_consultation_minutes_must_be_positive(self):
         provider = Provider(
-            user=self.advisor, department=self.dept, average_consultation_minutes=0,
+            user=self.provider_user, department=self.dept, average_consultation_minutes=0,
         )
         with self.assertRaises(ValidationError):
             provider.full_clean()
 
     def test_max_daily_visits_must_be_positive(self):
         provider = Provider(
-            user=self.advisor, department=self.dept, max_daily_visits=0,
+            user=self.provider_user, department=self.dept, max_daily_visits=0,
         )
         with self.assertRaises(ValidationError):
             provider.full_clean()
 
     def test_str_is_useful(self):
         provider = Provider.objects.create(
-            user=self.advisor, department=self.dept, display_name='Dr. Rahman',
+            user=self.provider_user, department=self.dept, display_name='Dr. Rahman',
         )
         self.assertIn('Dr. Rahman', str(provider))
         self.assertIn(self.dept.code, str(provider))

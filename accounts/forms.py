@@ -9,8 +9,14 @@ class CustomUserCreationForm(UserCreationForm):
     Extends Django's UserCreationForm and adds the 'role', 'email',
     'first_name', and 'last_name' fields.
 
-    This form will be used in the registration view (Commit 4).
+    Public self-registration is limited to the legacy STUDENT role only.
+    Clinic staff roles (and legacy staff roles) must be assigned through
+    the Django admin or seed tooling, never through public registration.
     """
+
+    PUBLIC_ROLE_CHOICES = (
+        (User.Role.STUDENT.value, User.Role.STUDENT.label),
+    )
 
     class Meta(UserCreationForm.Meta):
         model = User
@@ -23,6 +29,11 @@ class CustomUserCreationForm(UserCreationForm):
             'password1',
             'password2',
         )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Restrict both the rendered options and server-side validation.
+        self.fields['role'].choices = self.PUBLIC_ROLE_CHOICES
 
 
 class CustomUserChangeForm(UserChangeForm):

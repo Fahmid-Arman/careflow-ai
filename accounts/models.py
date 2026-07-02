@@ -14,13 +14,25 @@ class User(AbstractUser):
 
     # ----------------------------------------------------------------
     # Role choices
+    #
+    # CareFlow AI clinic staff roles come first. The legacy roles remain
+    # temporarily because the old student-support apps still depend on
+    # them; they are removed together with those apps in a later phase.
+    # Legacy roles are denied from the new clinic API endpoints.
     # ----------------------------------------------------------------
     class Role(models.TextChoices):
-        STUDENT         = 'STUDENT',         'Student'
-        SUPPORT_OFFICER = 'SUPPORT_OFFICER',  'Support Officer'
-        ADVISOR         = 'ADVISOR',          'Advisor / Counselor'
-        REVIEWER        = 'REVIEWER',         'Reviewer'
-        ADMIN           = 'ADMIN',            'Admin'
+        # Clinic staff roles
+        ADMIN            = 'ADMIN',            'Admin'
+        FRONT_DESK       = 'FRONT_DESK',       'Front Desk Officer'
+        TRIAGE_NURSE     = 'TRIAGE_NURSE',     'Triage Nurse'
+        PROVIDER         = 'PROVIDER',         'Doctor / Provider'
+        DIAGNOSTIC_STAFF = 'DIAGNOSTIC_STAFF', 'Diagnostic Staff'
+
+        # Legacy roles (retained until the legacy apps are removed)
+        STUDENT          = 'STUDENT',          'Student (legacy)'
+        SUPPORT_OFFICER  = 'SUPPORT_OFFICER',  'Support Officer (legacy)'
+        ADVISOR          = 'ADVISOR',          'Advisor / Counselor (legacy)'
+        REVIEWER         = 'REVIEWER',         'Reviewer (legacy)'
 
     role = models.CharField(
         max_length=20,
@@ -59,6 +71,26 @@ class User(AbstractUser):
         built-in 'is_superuser' / 'is_staff' attributes.
         """
         return self.role == self.Role.ADMIN
+
+    # ----------------------------------------------------------------
+    # Clinic staff role helpers
+    # ----------------------------------------------------------------
+
+    @property
+    def is_front_desk(self):
+        return self.role == self.Role.FRONT_DESK
+
+    @property
+    def is_triage_nurse(self):
+        return self.role == self.Role.TRIAGE_NURSE
+
+    @property
+    def is_provider(self):
+        return self.role == self.Role.PROVIDER
+
+    @property
+    def is_diagnostic_staff(self):
+        return self.role == self.Role.DIAGNOSTIC_STAFF
 
     # ----------------------------------------------------------------
     # String representation

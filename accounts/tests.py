@@ -60,7 +60,7 @@ class UserModelTests(TestCase):
     def test_str_representation(self):
         """__str__ should return 'username (role display name)'."""
         user = User.objects.create_user(username='john', password='pass', role=User.Role.ADVISOR)
-        self.assertEqual(str(user), 'john (Advisor / Counselor)')
+        self.assertEqual(str(user), 'john (Advisor / Counselor (legacy))')
 
 
 # ============================================================
@@ -192,3 +192,135 @@ class LogoutViewTests(TestCase):
         # Try accessing student dashboard — should be redirected to login
         response = self.client.get(reverse('dashboard:student_dashboard'))
         self.assertEqual(response.status_code, 302)
+
+
+# ============================================================
+# Clinic Staff Role Tests
+# ============================================================
+
+class ClinicRoleModelTests(TestCase):
+    """Tests for the clinic staff role members and helper properties."""
+
+    def test_clinic_role_members_exist_with_expected_labels(self):
+        self.assertEqual(User.Role.ADMIN, 'ADMIN')
+        self.assertEqual(User.Role.ADMIN.label, 'Admin')
+        self.assertEqual(User.Role.FRONT_DESK, 'FRONT_DESK')
+        self.assertEqual(User.Role.FRONT_DESK.label, 'Front Desk Officer')
+        self.assertEqual(User.Role.TRIAGE_NURSE, 'TRIAGE_NURSE')
+        self.assertEqual(User.Role.TRIAGE_NURSE.label, 'Triage Nurse')
+        self.assertEqual(User.Role.PROVIDER, 'PROVIDER')
+        self.assertEqual(User.Role.PROVIDER.label, 'Doctor / Provider')
+        self.assertEqual(User.Role.DIAGNOSTIC_STAFF, 'DIAGNOSTIC_STAFF')
+        self.assertEqual(User.Role.DIAGNOSTIC_STAFF.label, 'Diagnostic Staff')
+
+    def test_legacy_role_members_still_exist(self):
+        for value in ('STUDENT', 'SUPPORT_OFFICER', 'ADVISOR', 'REVIEWER'):
+            self.assertIn(value, User.Role.values)
+
+    def test_is_front_desk_property(self):
+        user = User.objects.create_user(
+            username='fd1', password='pass', role=User.Role.FRONT_DESK,
+        )
+        self.assertTrue(user.is_front_desk)
+        self.assertFalse(user.is_triage_nurse)
+
+    def test_is_triage_nurse_property(self):
+        user = User.objects.create_user(
+            username='tn1', password='pass', role=User.Role.TRIAGE_NURSE,
+        )
+        self.assertTrue(user.is_triage_nurse)
+        self.assertFalse(user.is_provider)
+
+    def test_is_provider_property(self):
+        user = User.objects.create_user(
+            username='pr1', password='pass', role=User.Role.PROVIDER,
+        )
+        self.assertTrue(user.is_provider)
+        self.assertFalse(user.is_diagnostic_staff)
+
+    def test_is_diagnostic_staff_property(self):
+        user = User.objects.create_user(
+            username='ds1', password='pass', role=User.Role.DIAGNOSTIC_STAFF,
+        )
+        self.assertTrue(user.is_diagnostic_staff)
+        self.assertFalse(user.is_front_desk)
+
+
+class RegistrationRoleSecurityTests(TestCase):
+    """Public registration may only create legacy student accounts."""
+
+    def setUp(self):
+        self.client = Client()
+        self.register_url = reverse('accounts:register')
+
+    def register_with_role(self, username, role):
+        return self.client.post(self.register_url, {
+            'username':   username,
+            'email':      f'{username}@example.com',
+            'first_name': 'Test',
+            'last_name':  'User',
+            'role':       role,
+            'password1':  'StrongPass123!',
+            'password2':  'StrongPass123!',
+        })
+
+    def assert_role_rejected(self, username, role):
+        response = self.register_with_role(username, role)
+        # Invalid choice: the form re-renders and no user is created.
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(User.objects.filter(username=username).exists())
+
+    def test_student_registration_still_works(self):
+        response = self.register_with_role('reg_student_ok', User.Role.STUDENT)
+        self.assertRedirects(response, reverse('accounts:login'))
+        self.assertTrue(User.objects.filter(username='reg_student_ok').exists())
+
+    def test_front_desk_registration_rejected(self):
+        self.assert_role_rejected('reg_front_desk', User.Role.FRONT_DESK)
+
+    def test_admin_registration_rejected(self):
+        self.assert_role_rejected('reg_admin', User.Role.ADMIN)
+
+    def test_support_officer_registration_rejected(self):
+        self.assert_role_rejected('reg_support', User.Role.SUPPORT_OFFICER)
+
+    def test_advisor_registration_rejected(self):
+        self.assert_role_rejected('reg_advisor', User.Role.ADVISOR)
+
+    def test_reviewer_registration_rejected(self):
+        self.assert_role_rejected('reg_reviewer', User.Role.REVIEWER)
+
+    def test_remaining_clinic_roles_registration_rejected(self):
+        self.assert_role_rejected('reg_nurse', User.Role.TRIAGE_NURSE)
+        self.assert_role_rejected('reg_provider', User.Role.PROVIDER)
+        self.assert_role_rejected('reg_diag', User.Role.DIAGNOSTIC_STAFF)
+
+
+class ClinicRoleLegacyUIRedirectTests(TestCase):
+    """Clinic-role users must not enter a redirect loop in the legacy UI."""
+
+    def test_front_desk_user_visiting_home_is_logged_out_safely(self):
+        user = User.objects.create_user(
+            username='clinic_front_desk', password='pass123',
+            role=User.Role.FRONT_DESK,
+        )
+        self.client.force_login(user)
+
+        # Home redirects to login for roles without a legacy dashboard.
+        first = self.client.get('/')
+        self.assertEqual(first.status_code, 302)
+
+        # The authenticated clinic user is routed to logout, not to a
+        # dashboard they cannot access.
+        second = self.client.get(first.url)
+        self.assertEqual(second.status_code, 302)
+        self.assertIn('logout', second.url)
+
+        # Logout ends the session and lands on the login page: no loop.
+        third = self.client.get(second.url)
+        self.assertEqual(third.status_code, 302)
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+        final = self.client.get(third.url)
+        self.assertEqual(final.status_code, 200)
+        self.assertTemplateUsed(final, 'accounts/login.html')

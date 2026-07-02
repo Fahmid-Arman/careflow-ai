@@ -13,6 +13,10 @@ def get_role_redirect(user):
     """
     Returns the named URL for the user's role-specific dashboard.
     Used after a successful login or registration.
+
+    Roles without a legacy dashboard (the clinic staff roles) fall back to
+    the logout route: the legacy HTML UI does not serve them, and any other
+    fallback would bounce them between login and a dashboard forever.
     """
     redirects = {
         User.Role.STUDENT:         'dashboard:student_dashboard',
@@ -21,7 +25,7 @@ def get_role_redirect(user):
         User.Role.REVIEWER:        'dashboard:reviewer_dashboard',
         User.Role.ADMIN:           'dashboard:admin_dashboard',
     }
-    return redirects.get(user.role, 'dashboard:student_dashboard')
+    return redirects.get(user.role, 'accounts:logout')
 
 
 # ----------------------------------------------------------------

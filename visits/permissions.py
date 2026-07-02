@@ -4,20 +4,22 @@ from accounts.models import User
 
 
 class IsClinicStaff(BasePermission):
-    """Allow only staff-like roles to act on clinic workflow endpoints.
+    """Allow only clinic staff roles to act on clinic workflow endpoints.
 
-    Temporary mapping: the final CareFlow staff roles do not exist yet, so the
-    existing non-student roles are treated as clinic staff. This will be
-    replaced during the role-conversion phase.
+    Coarse clinic-staff gate: any clinic staff role may call any clinic
+    endpoint. Granular per-endpoint permissions arrive in a later phase.
+    Legacy roles (student, support officer, advisor, reviewer) are denied
+    from the new API endpoints.
     """
 
     message = 'Only clinic staff roles may perform this action.'
 
     ALLOWED_ROLES = (
-        User.Role.SUPPORT_OFFICER,
-        User.Role.ADVISOR,
-        User.Role.REVIEWER,
         User.Role.ADMIN,
+        User.Role.FRONT_DESK,
+        User.Role.TRIAGE_NURSE,
+        User.Role.PROVIDER,
+        User.Role.DIAGNOSTIC_STAFF,
     )
 
     def has_permission(self, request, view):

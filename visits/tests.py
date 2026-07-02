@@ -31,9 +31,9 @@ User = get_user_model()
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def make_advisor(username):
+def make_provider_user(username):
     return User.objects.create_user(username=username, password='pass123',
-                                    role=User.Role.ADVISOR)
+                                    role=User.Role.PROVIDER)
 
 
 def make_department(code='GENERAL_MED', name='General Medicine', **kwargs):
@@ -50,7 +50,7 @@ def make_service_lane(code=ServiceLane.Code.GENERAL_CONSULTATION,
 
 
 def make_provider(department, username='provider_user', **kwargs):
-    return Provider.objects.create(user=make_advisor(username),
+    return Provider.objects.create(user=make_provider_user(username),
                                    department=department, **kwargs)
 
 
@@ -637,9 +637,19 @@ class ClassifyVisitAPITests(TestCase):
         response = self.client.post(self.url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_staff_like_roles_can_classify(self):
-        for role in (User.Role.SUPPORT_OFFICER, User.Role.ADVISOR,
-                     User.Role.REVIEWER, User.Role.ADMIN):
+    def test_legacy_staff_role_is_denied(self):
+        advisor = User.objects.create_user(
+            username='cls_legacy_advisor', password='pass123',
+            role=User.Role.ADVISOR,
+        )
+        self.client.force_authenticate(user=advisor)
+        response = self.client.post(self.url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_clinic_staff_roles_can_classify(self):
+        for role in (User.Role.ADMIN, User.Role.FRONT_DESK,
+                     User.Role.TRIAGE_NURSE, User.Role.PROVIDER,
+                     User.Role.DIAGNOSTIC_STAFF):
             user = User.objects.create_user(
                 username=f'cls_{role.lower()}', password='pass123', role=role,
             )
@@ -651,11 +661,11 @@ class ClassifyVisitAPITests(TestCase):
             )
 
     def test_response_shape(self):
-        advisor = User.objects.create_user(
-            username='cls_advisor_shape', password='pass123',
-            role=User.Role.ADVISOR,
+        nurse = User.objects.create_user(
+            username='cls_nurse_shape', password='pass123',
+            role=User.Role.TRIAGE_NURSE,
         )
-        self.client.force_authenticate(user=advisor)
+        self.client.force_authenticate(user=nurse)
         response = self.client.post(self.url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         data = response.data
@@ -673,8 +683,8 @@ class ClassifyVisitAPITests(TestCase):
 
     def test_endpoint_updates_visit_fields(self):
         officer = User.objects.create_user(
-            username='cls_officer_upd', password='pass123',
-            role=User.Role.SUPPORT_OFFICER,
+            username='cls_front_desk_upd', password='pass123',
+            role=User.Role.FRONT_DESK,
         )
         self.client.force_authenticate(user=officer)
         response = self.client.post(self.url, {}, format='json')
@@ -1176,10 +1186,10 @@ class QueueAPITests(TestCase):
         )
         self.url = reverse('api:queue')
 
-    def staff_login(self, username='queue_advisor', role=None):
+    def staff_login(self, username='queue_staff', role=None):
         user = User.objects.create_user(
             username=username, password='pass123',
-            role=role or User.Role.ADVISOR,
+            role=role or User.Role.FRONT_DESK,
         )
         self.client.force_authenticate(user=user)
         return user
@@ -1232,8 +1242,8 @@ class RecalculatePriorityAPITests(TestCase):
         )
         self.url = reverse('api:recalculate_priority', args=[self.visit.pk])
         self.staff = User.objects.create_user(
-            username='recalc_officer', password='pass123',
-            role=User.Role.SUPPORT_OFFICER,
+            username='recalc_nurse', password='pass123',
+            role=User.Role.TRIAGE_NURSE,
         )
 
     def test_recalculate_updates_visit_score(self):
@@ -1272,8 +1282,8 @@ class WaitEstimateAPITests(TestCase):
         )
         self.url = reverse('api:wait_estimate', args=[self.visit.pk])
         self.staff = User.objects.create_user(
-            username='wait_advisor', password='pass123',
-            role=User.Role.ADVISOR,
+            username='wait_diag_staff', password='pass123',
+            role=User.Role.DIAGNOSTIC_STAFF,
         )
 
     def test_creates_estimate_and_response_shape(self):
@@ -1769,8 +1779,8 @@ class FlowPlanAPITests(TestCase):
         )
         self.url = reverse('api:flow_plan', args=[self.visit.pk])
         self.staff = User.objects.create_user(
-            username='flow_advisor', password='pass123',
-            role=User.Role.ADVISOR,
+            username='flow_diag_staff', password='pass123',
+            role=User.Role.DIAGNOSTIC_STAFF,
         )
 
     def test_anonymous_denied(self):
@@ -1851,8 +1861,8 @@ class AdvanceStepAPITests(TestCase):
         self.step = self.plan.steps.first()
         self.url = reverse('api:advance_step', args=[self.step.pk])
         self.staff = User.objects.create_user(
-            username='step_officer', password='pass123',
-            role=User.Role.SUPPORT_OFFICER,
+            username='step_provider', password='pass123',
+            role=User.Role.PROVIDER,
         )
 
     def test_anonymous_denied(self):
@@ -1908,7 +1918,7 @@ class AdvanceStepAPITests(TestCase):
 def make_staff(username='override_officer', role=None):
     return User.objects.create_user(
         username=username, password='pass123',
-        role=role or User.Role.SUPPORT_OFFICER,
+        role=role or User.Role.FRONT_DESK,
     )
 
 
@@ -2303,7 +2313,7 @@ class StaffOverrideAPITests(TestCase):
             service_lane=self.general, department=self.dept,
         )
         self.url = reverse('api:visit_overrides', args=[self.visit.pk])
-        self.staff = make_staff('api_override_advisor', role=User.Role.ADVISOR)
+        self.staff = make_staff('api_override_nurse', role=User.Role.TRIAGE_NURSE)
 
     def lane_payload(self, **kwargs):
         payload = {

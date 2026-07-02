@@ -18,7 +18,7 @@ User = get_user_model()
 # Helpers
 # ---------------------------------------------------------------------------
 def make_user(username='desk_user', role=None, password='pass123'):
-    role = role or User.Role.SUPPORT_OFFICER
+    role = role or User.Role.FRONT_DESK
     return User.objects.create_user(username=username, password=password, role=role)
 
 
