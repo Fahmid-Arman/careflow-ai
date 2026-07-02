@@ -18,8 +18,8 @@ from catalog.models import Department, ServiceLane
 from dashboard.services import DashboardStatsService
 from patients.models import Patient
 from visits.models import (
-    DiagnosticStep, PatientVisit, QueueEntry, StaffOverride, VisitFlowPlan,
-    WaitTimeEstimate,
+    ClassificationResult, DiagnosticStep, PatientVisit, QueueEntry,
+    StaffOverride, VisitFlowPlan, WaitTimeEstimate,
 )
 
 
@@ -732,5 +732,368 @@ class DashboardStatsAPITests(TestCase):
         for key in ('date', 'summary', 'by_service_lane', 'by_department',
                     'flow_steps', 'overrides', 'busiest'):
             self.assertIn(key, response.data)
+
+
+# ===========================================================================
+# Synthetic clinic demo data seed (Phase 12)
+# ===========================================================================
+
+from io import StringIO
+
+from django.core.management import call_command
+
+from audit.models import AuditLog
+from catalog.models import Provider as CatalogProvider
+from dashboard.demo_data import (
+    DEMO_PASSWORD, PATIENT_CODE_PREFIX, VISIT_CODE_PREFIX, ClinicDemoDataService,
+)
+
+
+class ClinicDemoDataServiceTests(TestCase):
+    """Tests for ClinicDemoDataService.seed() correctness."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.counts = ClinicDemoDataService.seed()
+
+    def test_creates_clinic_users_with_correct_roles(self):
+        expected = {
+            'cf_admin': 'ADMIN',
+            'cf_frontdesk': 'FRONT_DESK',
+            'cf_triage': 'TRIAGE_NURSE',
+            'cf_provider_1': 'PROVIDER',
+            'cf_provider_2': 'PROVIDER',
+            'cf_diagnostic': 'DIAGNOSTIC_STAFF',
+        }
+        for username, role in expected.items():
+            user = User.objects.get(username=username)
+            self.assertEqual(user.role, role)
+            self.assertTrue(user.check_password(DEMO_PASSWORD))
+
+    def test_creates_required_departments(self):
+        expected_codes = {
+            'GENERAL_MED', 'EMERGENCY', 'DIAGNOSTICS', 'REPORT_REVIEW',
+            'ADMIN_BILLING', 'PHARMACY',
+        }
+        actual_codes = set(
+            Department.objects.filter(code__in=expected_codes)
+            .values_list('code', flat=True)
+        )
+        self.assertEqual(actual_codes, expected_codes)
+        general_med = Department.objects.get(code='GENERAL_MED')
+        self.assertEqual(general_med.base_service_minutes, 12)
+        self.assertEqual(general_med.parallel_capacity, 2)
+
+    def test_creates_all_seven_service_lanes_with_default_departments(self):
+        expected_codes = {code for code, _ in ServiceLane.Code.choices}
+        actual_codes = set(ServiceLane.objects.values_list('code', flat=True))
+        self.assertEqual(actual_codes, expected_codes)
+        for lane in ServiceLane.objects.all():
+            self.assertIsNotNone(
+                lane.default_department,
+                msg=f'{lane.code} should have a default department.',
+            )
+        emergency_lane = ServiceLane.objects.get(
+            code=ServiceLane.Code.EMERGENCY_ATTENTION)
+        self.assertEqual(emergency_lane.default_department.code, 'EMERGENCY')
+        self.assertEqual(emergency_lane.base_priority, 100)
+
+    def test_creates_providers_with_provider_role_users(self):
+        providers = CatalogProvider.objects.all()
+        self.assertEqual(providers.count(), 2)
+        for provider in providers:
+            self.assertEqual(provider.user.role, 'PROVIDER')
+        provider_1 = CatalogProvider.objects.get(user__username='cf_provider_1')
+        self.assertEqual(provider_1.department.code, 'GENERAL_MED')
+        self.assertEqual(provider_1.display_name, 'Dr. Demo Rahman')
+
+    def test_creates_only_synthetic_patients(self):
+        demo_patients = Patient.objects.filter(
+            patient_code__startswith=PATIENT_CODE_PREFIX)
+        self.assertGreaterEqual(demo_patients.count(), 10)
+        for patient in demo_patients:
+            self.assertTrue(patient.is_synthetic)
+            self.assertTrue(patient.phone.startswith('010000000'))
+
+    def test_creates_visits_across_all_seven_service_lanes(self):
+        demo_visits = PatientVisit.objects.filter(
+            visit_code__startswith=VISIT_CODE_PREFIX)
+        self.assertEqual(demo_visits.count(), 10)
+        lane_codes = set(
+            demo_visits.exclude(service_lane__isnull=True)
+            .values_list('service_lane__code', flat=True)
+        )
+        expected_codes = {code for code, _ in ServiceLane.Code.choices}
+        self.assertEqual(lane_codes, expected_codes)
+
+    def test_queue_entries_have_no_duplicate_active_entries(self):
+        demo_visits = PatientVisit.objects.filter(
+            visit_code__startswith=VISIT_CODE_PREFIX)
+        for visit in demo_visits:
+            active_count = QueueEntry.objects.filter(
+                visit=visit, state__in=QueueEntry.ACTIVE_STATES,
+            ).count()
+            self.assertLessEqual(
+                active_count, 1,
+                msg=f'{visit.visit_code} has {active_count} active queue entries.',
+            )
+        self.assertGreaterEqual(
+            QueueEntry.objects.filter(
+                visit__visit_code__startswith=VISIT_CODE_PREFIX,
+            ).count(), 7,
+        )
+
+    def test_creates_classification_results(self):
+        demo_visits = PatientVisit.objects.filter(
+            visit_code__startswith=VISIT_CODE_PREFIX)
+        for visit in demo_visits:
+            self.assertTrue(
+                ClassificationResult.objects.filter(
+                    visit=visit, is_current=True).exists(),
+                msg=f'{visit.visit_code} should have a current classification.',
+            )
+
+    def test_creates_wait_time_estimates(self):
+        estimate_count = WaitTimeEstimate.objects.filter(
+            visit__visit_code__startswith=VISIT_CODE_PREFIX,
+        ).count()
+        self.assertGreaterEqual(estimate_count, 7)
+
+    def test_creates_flow_plans_and_steps(self):
+        plans = VisitFlowPlan.objects.filter(
+            visit__visit_code__startswith=VISIT_CODE_PREFIX)
+        self.assertGreaterEqual(plans.count(), 6)
+        for plan in plans:
+            self.assertTrue(plan.steps.exists())
+
+    def test_creates_staff_overrides_with_non_blank_reasons(self):
+        overrides = StaffOverride.objects.filter(
+            visit__visit_code__startswith=VISIT_CODE_PREFIX)
+        self.assertGreaterEqual(overrides.count(), 4)
+        for override in overrides:
+            self.assertTrue(override.reason.strip())
+        decision_types = set(overrides.values_list('decision_type', flat=True))
+        self.assertIn('ACCEPT_RECOMMENDATION', decision_types)
+        self.assertIn('OVERRIDE_RECOMMENDATION', decision_types)
+        override_types = set(overrides.values_list('override_type', flat=True))
+        self.assertIn('PRIORITY_SCORE', override_types)
+
+    def test_creates_audit_logs_through_service_calls(self):
+        expected_actions = {
+            'VISIT_CLASSIFICATION_GENERATED',
+            'VISIT_PRIORITY_RECALCULATED',
+            'WAIT_ESTIMATE_GENERATED',
+            'VISIT_FLOW_GENERATED',
+            'VISIT_FLOW_STEP_ADVANCED',
+            'STAFF_OVERRIDE_RECORDED',
+            'STAFF_OVERRIDE_APPLIED',
+        }
+        actual_actions = set(AuditLog.objects.values_list('action', flat=True))
+        for action in expected_actions:
+            self.assertIn(action, actual_actions)
+
+    def test_dashboard_stats_are_non_empty_after_seed(self):
+        stats = DashboardStatsService.get_today_stats()
+        self.assertGreater(stats['summary']['visits_today'], 0)
+        self.assertGreater(stats['summary']['active_queue_entries'], 0)
+        self.assertTrue(stats['by_service_lane'])
+        self.assertTrue(stats['by_department'])
+        self.assertGreater(stats['overrides']['total_decisions'], 0)
+        self.assertTrue(any(stats['flow_steps'].values()))
+        self.assertIsNotNone(stats['busiest']['department'])
+        self.assertIsNotNone(stats['busiest']['service_lane'])
+
+    def test_emergency_visit_has_tier_zero_priority_behavior(self):
+        emergency_visit = PatientVisit.objects.get(
+            visit_code=f'{VISIT_CODE_PREFIX}001')
+        self.assertEqual(
+            emergency_visit.service_lane.code,
+            ServiceLane.Code.EMERGENCY_ATTENTION,
+        )
+        # Emergency-lane visits sort ahead of every non-emergency visit.
+        other_scores = PatientVisit.objects.filter(
+            visit_code__startswith=VISIT_CODE_PREFIX,
+        ).exclude(pk=emergency_visit.pk).values_list('priority_score', flat=True)
+        self.assertTrue(
+            all(emergency_visit.priority_score >= score for score in other_scores)
+        )
+
+    def test_returned_summary_has_expected_shape(self):
+        for key in ('users', 'departments', 'lanes', 'providers', 'patients',
+                    'visits', 'queue_entries', 'classifications',
+                    'wait_estimates', 'flow_plans', 'overrides'):
+            self.assertIn(key, self.counts)
+            self.assertIn('created', self.counts[key])
+            self.assertIn('existing', self.counts[key])
+
+
+class ClinicDemoDataIdempotencyTests(TestCase):
+    """Running the seed twice must not duplicate core demo data."""
+
+    def test_second_run_creates_nothing_new(self):
+        first = ClinicDemoDataService.seed()
+        second = ClinicDemoDataService.seed()
+
+        for key in first:
+            self.assertEqual(
+                second[key]['created'], 0,
+                msg=f'Second run should create 0 new {key}, '
+                    f'got {second[key]["created"]}.',
+            )
+            self.assertEqual(second[key]['existing'], first[key]['created'])
+
+        self.assertEqual(User.objects.filter(username__startswith='cf_').count(), 6)
+        self.assertEqual(
+            Patient.objects.filter(
+                patient_code__startswith=PATIENT_CODE_PREFIX).count(), 10,
+        )
+        self.assertEqual(
+            PatientVisit.objects.filter(
+                visit_code__startswith=VISIT_CODE_PREFIX).count(), 10,
+        )
+        self.assertEqual(CatalogProvider.objects.count(), 2)
+        self.assertEqual(ServiceLane.objects.count(), 7)
+
+    def test_third_run_is_still_stable(self):
+        ClinicDemoDataService.seed()
+        ClinicDemoDataService.seed()
+        third = ClinicDemoDataService.seed()
+        for key in third:
+            self.assertEqual(third[key]['created'], 0)
+
+
+class ClinicDemoDataResetTests(TestCase):
+    """Reset must be conservative: only this service's own demo records."""
+
+    def test_reset_removes_and_recreates_demo_visits_and_patients(self):
+        ClinicDemoDataService.seed()
+        visit_pks_before = set(
+            PatientVisit.objects.filter(
+                visit_code__startswith=VISIT_CODE_PREFIX,
+            ).values_list('pk', flat=True)
+        )
+
+        counts = ClinicDemoDataService.seed(reset=True)
+
+        self.assertEqual(counts['visits']['created'], 10)
+        self.assertEqual(counts['patients']['created'], 10)
+        visit_pks_after = set(
+            PatientVisit.objects.filter(
+                visit_code__startswith=VISIT_CODE_PREFIX,
+            ).values_list('pk', flat=True)
+        )
+        # Same visit_codes, but freshly created rows (new primary keys).
+        self.assertEqual(
+            PatientVisit.objects.filter(
+                visit_code__startswith=VISIT_CODE_PREFIX).count(), 10,
+        )
+        self.assertTrue(visit_pks_before.isdisjoint(visit_pks_after))
+
+    def test_reset_does_not_delete_users_departments_or_lanes(self):
+        ClinicDemoDataService.seed()
+        user_count_before = User.objects.filter(username__startswith='cf_').count()
+        dept_count_before = Department.objects.count()
+        lane_count_before = ServiceLane.objects.count()
+
+        ClinicDemoDataService.seed(reset=True)
+
+        self.assertEqual(
+            User.objects.filter(username__startswith='cf_').count(),
+            user_count_before,
+        )
+        self.assertEqual(Department.objects.count(), dept_count_before)
+        self.assertEqual(ServiceLane.objects.count(), lane_count_before)
+
+    def test_reset_does_not_touch_legacy_data(self):
+        legacy_user = User.objects.create_user(
+            username='legacy_untouched', password='pass123',
+            role=User.Role.STUDENT,
+        )
+        ClinicDemoDataService.seed()
+        ClinicDemoDataService.seed(reset=True)
+        self.assertTrue(User.objects.filter(pk=legacy_user.pk).exists())
+
+
+class SeedClinicDemoDataCommandTests(TestCase):
+    """Tests for the seed_clinic_demo_data management command."""
+
+    def test_command_runs_successfully(self):
+        out = StringIO()
+        call_command('seed_clinic_demo_data', stdout=out)
+        output = out.getvalue()
+        self.assertIn('seed complete', output.lower())
+        self.assertTrue(
+            PatientVisit.objects.filter(
+                visit_code__startswith=VISIT_CODE_PREFIX).exists()
+        )
+
+    def test_command_can_run_twice_successfully(self):
+        out1 = StringIO()
+        call_command('seed_clinic_demo_data', stdout=out1)
+        out2 = StringIO()
+        call_command('seed_clinic_demo_data', stdout=out2)
+        self.assertIn('existing=10', out2.getvalue())
+        self.assertEqual(
+            PatientVisit.objects.filter(
+                visit_code__startswith=VISIT_CODE_PREFIX).count(), 10,
+        )
+
+    def test_command_output_includes_useful_summary(self):
+        out = StringIO()
+        call_command('seed_clinic_demo_data', stdout=out)
+        output = out.getvalue()
+        for label in ('Clinic staff users', 'Departments', 'Service lanes',
+                      'Synthetic patients', 'Patient visits',
+                      'Staff overrides'):
+            self.assertIn(label, output)
+        self.assertIn('synthetic demo data only', output)
+
+    def test_quiet_flag_suppresses_progress_output(self):
+        out = StringIO()
+        call_command('seed_clinic_demo_data', '--quiet', stdout=out)
+        output = out.getvalue()
+        self.assertNotIn('Seeding', output)
+        self.assertIn('seed complete', output.lower())
+
+    def test_reset_flag_runs_successfully(self):
+        call_command('seed_clinic_demo_data')
+        out = StringIO()
+        call_command('seed_clinic_demo_data', '--reset', stdout=out)
+        self.assertIn('Reset:', out.getvalue())
+        self.assertEqual(
+            PatientVisit.objects.filter(
+                visit_code__startswith=VISIT_CODE_PREFIX).count(), 10,
+        )
+
+
+class ClinicDemoDataSafetyTests(TestCase):
+    """Synthetic-data safety boundary checks."""
+
+    @classmethod
+    def setUpTestData(cls):
+        ClinicDemoDataService.seed()
+
+    def test_all_demo_patients_are_synthetic(self):
+        demo_patients = Patient.objects.filter(
+            patient_code__startswith=PATIENT_CODE_PREFIX)
+        self.assertGreaterEqual(demo_patients.count(), 10)
+        for patient in demo_patients:
+            self.assertTrue(patient.is_synthetic)
+
+    def test_no_real_looking_organization_names(self):
+        unsafe_terms = ['hospital', 'medical center', 'clinic ltd', 'nhs',
+                        'square hospital', 'apollo']
+        haystacks = list(
+            Department.objects.values_list('name', flat=True)
+        ) + list(ServiceLane.objects.values_list('name', flat=True))
+        combined = ' '.join(haystacks).lower()
+        for term in unsafe_terms:
+            self.assertNotIn(term, combined)
+
+    def test_demo_phone_numbers_are_clearly_fake(self):
+        demo_patients = Patient.objects.filter(
+            patient_code__startswith=PATIENT_CODE_PREFIX)
+        for patient in demo_patients:
+            self.assertTrue(patient.phone.startswith('010000000'))
 
 
