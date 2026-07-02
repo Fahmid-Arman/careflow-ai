@@ -551,3 +551,215 @@ class WaitTimeEstimate(models.Model):
 
     def __str__(self):
         return f'{self.visit.visit_code} — {self.total_minutes} min'
+
+
+class VisitFlowPlan(models.Model):
+    """A generated operational flow plan for a patient visit.
+
+    The plan is an ordered set of clinic service steps (registration, payment,
+    sample collection, and so on) describing the operational route a visit
+    follows. It is a clinic workflow aid only — not diagnosis, treatment, or
+    medical advice.
+    """
+
+    class Method(models.TextChoices):
+        RULE_BASED_V1 = 'RULE_BASED_V1', 'Rule-based v1'
+
+    visit = models.OneToOneField(
+        PatientVisit,
+        on_delete=models.CASCADE,
+        related_name='flow_plan',
+        help_text='The visit this flow plan belongs to.',
+    )
+    method = models.CharField(
+        max_length=16,
+        choices=Method.choices,
+        default=Method.RULE_BASED_V1,
+        help_text='How this flow plan was produced.',
+    )
+    total_expected_minutes = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text='Sum of the expected minutes of all steps.',
+    )
+    is_current = models.BooleanField(
+        default=True,
+        help_text='Whether this is the current flow plan for the visit.',
+    )
+    generated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='generated_flow_plans',
+        help_text='Staff user who generated this plan (null for system runs).',
+    )
+    generated_at = models.DateTimeField(
+        default=timezone.now,
+        help_text='When this plan was generated.',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Visit Flow Plan'
+        verbose_name_plural = 'Visit Flow Plans'
+        ordering = ['-generated_at']
+        indexes = [
+            Index(fields=['method'], name='vfp_method_idx'),
+            Index(fields=['generated_at'], name='vfp_generated_idx'),
+            Index(fields=['is_current'], name='vfp_current_idx'),
+        ]
+        constraints = [
+            CheckConstraint(
+                condition=Q(total_expected_minutes__gt=0),
+                name='vfp_total_minutes_positive',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.visit.visit_code} — {self.total_expected_minutes} min plan'
+
+
+class DiagnosticStep(models.Model):
+    """One ordered service step in a visit flow plan.
+
+    Steps are operational clinic stations (payment counter, sample collection,
+    doctor review desk), each with an expected duration and a simple status
+    lifecycle managed by staff.
+    """
+
+    class StepType(models.TextChoices):
+        REGISTRATION        = 'REGISTRATION',        'Registration'
+        PAYMENT             = 'PAYMENT',             'Payment'
+        SAMPLE_COLLECTION   = 'SAMPLE_COLLECTION',   'Sample Collection'
+        IMAGING             = 'IMAGING',             'Imaging'
+        REPORT_COLLECTION   = 'REPORT_COLLECTION',   'Report Collection'
+        DOCTOR_REVIEW       = 'DOCTOR_REVIEW',       'Doctor Review'
+        DOCTOR_CONSULTATION = 'DOCTOR_CONSULTATION', 'Doctor Consultation'
+        PHARMACY            = 'PHARMACY',            'Pharmacy'
+        ADMIN_BILLING       = 'ADMIN_BILLING',       'Admin/Billing'
+        URGENT_REVIEW       = 'URGENT_REVIEW',       'Urgent Review'
+        EMERGENCY_DESK      = 'EMERGENCY_DESK',      'Emergency Desk'
+
+    class Status(models.TextChoices):
+        PENDING     = 'PENDING',     'Pending'
+        IN_PROGRESS = 'IN_PROGRESS', 'In Progress'
+        DONE        = 'DONE',        'Done'
+        SKIPPED     = 'SKIPPED',     'Skipped'
+        CANCELLED   = 'CANCELLED',   'Cancelled'
+
+    # Statuses in which the respective timestamps are meaningful.
+    STARTED_STATUSES = (Status.IN_PROGRESS, Status.DONE, Status.SKIPPED,
+                        Status.CANCELLED)
+    COMPLETED_STATUSES = (Status.DONE, Status.SKIPPED, Status.CANCELLED)
+
+    flow_plan = models.ForeignKey(
+        VisitFlowPlan,
+        on_delete=models.CASCADE,
+        related_name='steps',
+        help_text='The flow plan this step belongs to.',
+    )
+    sequence = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text='Position of this step within the plan, starting at 1.',
+    )
+    step_type = models.CharField(
+        max_length=20,
+        choices=StepType.choices,
+        help_text='Operational type of this step.',
+    )
+    label = models.CharField(
+        max_length=100,
+        help_text='Human-readable label, e.g. Payment Counter.',
+    )
+    department = models.ForeignKey(
+        'catalog.Department',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='diagnostic_steps',
+        help_text='Department serving this step, if known.',
+    )
+    queue_entry = models.ForeignKey(
+        QueueEntry,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='diagnostic_steps',
+        help_text='Queue entry linked to this step, if any.',
+    )
+    status = models.CharField(
+        max_length=12,
+        choices=Status.choices,
+        default=Status.PENDING,
+        help_text='Current status of this step.',
+    )
+    expected_minutes = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text='Expected minutes to complete this step.',
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Diagnostic Step'
+        verbose_name_plural = 'Diagnostic Steps'
+        ordering = ['sequence']
+        indexes = [
+            Index(fields=['flow_plan', 'sequence'], name='dstep_plan_seq_idx'),
+            Index(fields=['status'], name='dstep_status_idx'),
+            Index(fields=['department', 'status'], name='dstep_dept_status_idx'),
+            Index(fields=['step_type'], name='dstep_type_idx'),
+        ]
+        constraints = [
+            UniqueConstraint(
+                fields=['flow_plan', 'sequence'],
+                name='dstep_plan_seq_uniq',
+            ),
+            CheckConstraint(
+                condition=Q(sequence__gt=0),
+                name='dstep_sequence_positive',
+            ),
+            CheckConstraint(
+                condition=Q(expected_minutes__gt=0),
+                name='dstep_minutes_positive',
+            ),
+        ]
+
+    def clean(self):
+        errors = {}
+
+        if not self.label or not self.label.strip():
+            errors['label'] = 'Label must not be empty.'
+
+        # Linked queue entry must belong to the same visit as the plan.
+        if self.queue_entry_id and self.flow_plan_id:
+            if self.queue_entry.visit_id != self.flow_plan.visit_id:
+                errors['queue_entry'] = (
+                    'Queue entry must belong to the same visit as the flow plan.'
+                )
+        if (self.queue_entry_id and self.department_id
+                and self.queue_entry.department_id != self.department_id):
+            errors['department'] = (
+                'Department must match the queue entry department.'
+            )
+
+        # Timestamp/status consistency.
+        if self.started_at is not None and self.status not in self.STARTED_STATUSES:
+            errors['started_at'] = (
+                'started_at can only be set when status is IN_PROGRESS, DONE, '
+                'SKIPPED, or CANCELLED.'
+            )
+        if self.completed_at is not None and self.status not in self.COMPLETED_STATUSES:
+            errors['completed_at'] = (
+                'completed_at can only be set when status is DONE, SKIPPED, '
+                'or CANCELLED.'
+            )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return f'{self.flow_plan.visit.visit_code} — {self.sequence}. {self.label}'

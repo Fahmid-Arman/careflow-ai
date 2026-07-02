@@ -1,7 +1,8 @@
 from django.contrib import admin
 
 from .models import (
-    ClassificationResult, PatientVisit, QueueEntry, WaitTimeEstimate,
+    ClassificationResult, DiagnosticStep, PatientVisit, QueueEntry,
+    VisitFlowPlan, WaitTimeEstimate,
 )
 
 
@@ -56,4 +57,40 @@ class WaitTimeEstimateAdmin(admin.ModelAdmin):
     search_fields = ('visit__visit_code', 'department__code')
     ordering = ('-created_at',)
     autocomplete_fields = ('visit', 'department', 'queue_entry', 'created_by')
+    readonly_fields = ('created_at', 'updated_at')
+
+
+class DiagnosticStepInline(admin.TabularInline):
+    model = DiagnosticStep
+    extra = 0
+    fields = ('sequence', 'step_type', 'label', 'department', 'status',
+              'expected_minutes', 'started_at', 'completed_at')
+    autocomplete_fields = ('department', 'queue_entry')
+    ordering = ('sequence',)
+
+
+@admin.register(VisitFlowPlan)
+class VisitFlowPlanAdmin(admin.ModelAdmin):
+    list_display = (
+        'visit', 'method', 'total_expected_minutes', 'is_current',
+        'generated_by', 'generated_at',
+    )
+    list_filter = ('method', 'is_current')
+    search_fields = ('visit__visit_code',)
+    ordering = ('-generated_at',)
+    autocomplete_fields = ('visit', 'generated_by')
+    readonly_fields = ('created_at', 'updated_at')
+    inlines = [DiagnosticStepInline]
+
+
+@admin.register(DiagnosticStep)
+class DiagnosticStepAdmin(admin.ModelAdmin):
+    list_display = (
+        'flow_plan', 'sequence', 'step_type', 'label', 'department',
+        'status', 'expected_minutes',
+    )
+    list_filter = ('status', 'step_type', 'department')
+    search_fields = ('flow_plan__visit__visit_code', 'label')
+    ordering = ('flow_plan', 'sequence')
+    autocomplete_fields = ('flow_plan', 'department', 'queue_entry')
     readonly_fields = ('created_at', 'updated_at')

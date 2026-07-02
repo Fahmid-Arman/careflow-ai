@@ -17,10 +17,12 @@ from audit.models import AuditLog
 from catalog.models import Department, Provider, ServiceLane
 from patients.models import Patient
 from visits.models import (
-    ClassificationResult, PatientVisit, QueueEntry, WaitTimeEstimate,
+    ClassificationResult, DiagnosticStep, PatientVisit, QueueEntry,
+    VisitFlowPlan, WaitTimeEstimate,
 )
 from visits.services import (
-    ClassificationService, PriorityQueueService, VisitService, WaitTimeService,
+    ClassificationService, DiagnosticFlowService, PriorityQueueService,
+    VisitService, WaitTimeService,
 )
 
 User = get_user_model()
@@ -1316,6 +1318,588 @@ class WaitEstimateAPITests(TestCase):
             response.status_code,
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
         )
+
+
+# ---------------------------------------------------------------------------
+# Flow-plan helpers
+# ---------------------------------------------------------------------------
+def make_flow_plan(visit, total_expected_minutes=10, **kwargs):
+    return VisitFlowPlan.objects.create(
+        visit=visit, total_expected_minutes=total_expected_minutes, **kwargs,
+    )
+
+
+def make_step(flow_plan, sequence=1, label='Registration',
+              step_type=DiagnosticStep.StepType.REGISTRATION,
+              expected_minutes=5, **kwargs):
+    return DiagnosticStep.objects.create(
+        flow_plan=flow_plan, sequence=sequence, step_type=step_type,
+        label=label, expected_minutes=expected_minutes, **kwargs,
+    )
+
+
+# Expected flow templates, mirrored from the phase specification.
+EXPECTED_TEMPLATES = {
+    ServiceLane.Code.EMERGENCY_ATTENTION: [
+        ('URGENT_REVIEW', 'Urgent Review Desk', 5),
+        ('EMERGENCY_DESK', 'Emergency Desk', 15),
+    ],
+    ServiceLane.Code.GENERAL_CONSULTATION: [
+        ('REGISTRATION', 'Registration', 5),
+        ('DOCTOR_CONSULTATION', 'Doctor Consultation', 12),
+    ],
+    ServiceLane.Code.FOLLOW_UP_VISIT: [
+        ('REGISTRATION', 'Registration', 5),
+        ('DOCTOR_CONSULTATION', 'Follow-up Consultation', 10),
+    ],
+    ServiceLane.Code.DIAGNOSTIC_TEST: [
+        ('REGISTRATION', 'Registration', 5),
+        ('PAYMENT', 'Payment Counter', 5),
+        ('SAMPLE_COLLECTION', 'Sample Collection', 10),
+        ('REPORT_COLLECTION', 'Report Collection', 20),
+        ('DOCTOR_REVIEW', 'Doctor Review', 10),
+    ],
+    ServiceLane.Code.REPORT_REVIEW: [
+        ('REGISTRATION', 'Registration', 5),
+        ('REPORT_COLLECTION', 'Report Review Desk', 8),
+        ('DOCTOR_REVIEW', 'Doctor Review', 10),
+    ],
+    ServiceLane.Code.MEDICATION_REFILL: [
+        ('REGISTRATION', 'Registration', 5),
+        ('PHARMACY', 'Medication Refill Desk', 8),
+    ],
+    ServiceLane.Code.ADMIN_BILLING_HELP: [
+        ('REGISTRATION', 'Registration', 5),
+        ('ADMIN_BILLING', 'Admin/Billing Desk', 10),
+    ],
+}
+
+
+# ============================================================
+# VisitFlowPlan model
+# ============================================================
+
+class VisitFlowPlanModelTests(TestCase):
+
+    def setUp(self):
+        self.patient = make_patient()
+        self.visit = make_intake_visit(self.patient, 'Operational intake note')
+
+    def test_can_create_valid_flow_plan(self):
+        plan = make_flow_plan(self.visit, total_expected_minutes=17)
+        self.assertEqual(plan.method, VisitFlowPlan.Method.RULE_BASED_V1)
+        self.assertTrue(plan.is_current)
+
+    def test_total_expected_minutes_must_be_positive(self):
+        plan = VisitFlowPlan(visit=self.visit, total_expected_minutes=0)
+        with self.assertRaises(ValidationError):
+            plan.full_clean()
+
+    def test_one_plan_per_visit_is_enforced(self):
+        make_flow_plan(self.visit)
+        with self.assertRaises(IntegrityError):
+            make_flow_plan(self.visit)
+
+    def test_str_is_useful(self):
+        plan = make_flow_plan(self.visit, total_expected_minutes=50)
+        text = str(plan)
+        self.assertIn(self.visit.visit_code, text)
+        self.assertIn('50', text)
+
+
+# ============================================================
+# DiagnosticStep model
+# ============================================================
+
+class DiagnosticStepModelTests(TestCase):
+
+    def setUp(self):
+        self.patient = make_patient()
+        self.dept = make_department()
+        self.visit = make_intake_visit(self.patient, 'Operational intake note',
+                                       department=self.dept)
+        self.plan = make_flow_plan(self.visit)
+
+    def test_can_create_valid_step(self):
+        step = make_step(self.plan)
+        self.assertEqual(step.status, DiagnosticStep.Status.PENDING)
+
+    def test_sequence_must_be_positive(self):
+        step = DiagnosticStep(
+            flow_plan=self.plan, sequence=0,
+            step_type=DiagnosticStep.StepType.REGISTRATION,
+            label='Registration', expected_minutes=5,
+        )
+        with self.assertRaises(ValidationError):
+            step.full_clean()
+
+    def test_expected_minutes_must_be_positive(self):
+        step = DiagnosticStep(
+            flow_plan=self.plan, sequence=1,
+            step_type=DiagnosticStep.StepType.REGISTRATION,
+            label='Registration', expected_minutes=0,
+        )
+        with self.assertRaises(ValidationError):
+            step.full_clean()
+
+    def test_label_cannot_be_blank(self):
+        step = DiagnosticStep(
+            flow_plan=self.plan, sequence=1,
+            step_type=DiagnosticStep.StepType.REGISTRATION,
+            label='   ', expected_minutes=5,
+        )
+        with self.assertRaises(ValidationError):
+            step.full_clean()
+
+    def test_flow_plan_sequence_uniqueness_is_enforced(self):
+        make_step(self.plan, sequence=1)
+        with self.assertRaises(IntegrityError):
+            make_step(self.plan, sequence=1, label='Duplicate')
+
+    def test_queue_entry_visit_mismatch_rejected(self):
+        other_visit = make_intake_visit(self.patient, 'Other note',
+                                        visit_code='CFV-000099',
+                                        department=self.dept)
+        other_entry = QueueEntry.objects.create(visit=other_visit,
+                                                department=self.dept)
+        step = DiagnosticStep(
+            flow_plan=self.plan, sequence=1,
+            step_type=DiagnosticStep.StepType.REGISTRATION,
+            label='Registration', expected_minutes=5,
+            queue_entry=other_entry,
+        )
+        with self.assertRaises(ValidationError):
+            step.full_clean()
+
+    def test_department_queue_entry_mismatch_rejected(self):
+        other_dept = make_department(code='OTHER_DEPT', name='Other')
+        entry = QueueEntry.objects.create(visit=self.visit,
+                                          department=self.dept)
+        step = DiagnosticStep(
+            flow_plan=self.plan, sequence=1,
+            step_type=DiagnosticStep.StepType.REGISTRATION,
+            label='Registration', expected_minutes=5,
+            department=other_dept, queue_entry=entry,
+        )
+        with self.assertRaises(ValidationError):
+            step.full_clean()
+
+    def test_started_at_invalid_when_pending(self):
+        step = DiagnosticStep(
+            flow_plan=self.plan, sequence=1,
+            step_type=DiagnosticStep.StepType.REGISTRATION,
+            label='Registration', expected_minutes=5,
+            status=DiagnosticStep.Status.PENDING, started_at=timezone.now(),
+        )
+        with self.assertRaises(ValidationError):
+            step.full_clean()
+
+    def test_completed_at_invalid_when_in_progress(self):
+        step = DiagnosticStep(
+            flow_plan=self.plan, sequence=1,
+            step_type=DiagnosticStep.StepType.REGISTRATION,
+            label='Registration', expected_minutes=5,
+            status=DiagnosticStep.Status.IN_PROGRESS,
+            started_at=timezone.now(), completed_at=timezone.now(),
+        )
+        with self.assertRaises(ValidationError):
+            step.full_clean()
+
+    def test_ordering_is_sequence_ascending(self):
+        second = make_step(self.plan, sequence=2, label='Second')
+        first = make_step(self.plan, sequence=1, label='First')
+        steps = list(self.plan.steps.all())
+        self.assertEqual(steps[0], first)
+        self.assertEqual(steps[1], second)
+
+    def test_str_is_useful(self):
+        step = make_step(self.plan, sequence=3, label='Payment Counter')
+        text = str(step)
+        self.assertIn(self.visit.visit_code, text)
+        self.assertIn('3', text)
+        self.assertIn('Payment Counter', text)
+
+
+# ============================================================
+# DiagnosticFlowService
+# ============================================================
+
+class DiagnosticFlowServiceTests(TestCase):
+
+    def setUp(self):
+        self.patient = make_patient()
+        self.lanes = make_all_lanes()
+        self.dept = make_department()
+        self.now = timezone.now()
+
+    def make_lane_visit(self, lane_code, visit_code='CFV-000001', **kwargs):
+        return make_intake_visit(
+            self.patient, 'Operational intake note', visit_code=visit_code,
+            service_lane=self.lanes[lane_code], **kwargs,
+        )
+
+    def assert_template(self, lane_code):
+        visit = self.make_lane_visit(lane_code)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        expected = EXPECTED_TEMPLATES[lane_code]
+        steps = list(plan.steps.all())
+        self.assertEqual(len(steps), len(expected))
+        for index, (step_type, label, minutes) in enumerate(expected):
+            self.assertEqual(steps[index].sequence, index + 1)
+            self.assertEqual(steps[index].step_type, step_type)
+            self.assertEqual(steps[index].label, label)
+            self.assertEqual(steps[index].expected_minutes, minutes)
+        self.assertEqual(
+            plan.total_expected_minutes,
+            sum(minutes for _, _, minutes in expected),
+        )
+
+    def test_missing_service_lane_raises(self):
+        visit = make_intake_visit(self.patient, 'Operational intake note')
+        with self.assertRaises(ValidationError):
+            DiagnosticFlowService.generate_flow_plan(visit)
+
+    def test_emergency_attention_flow(self):
+        self.assert_template(ServiceLane.Code.EMERGENCY_ATTENTION)
+
+    def test_general_consultation_flow(self):
+        self.assert_template(ServiceLane.Code.GENERAL_CONSULTATION)
+
+    def test_follow_up_visit_flow(self):
+        self.assert_template(ServiceLane.Code.FOLLOW_UP_VISIT)
+
+    def test_diagnostic_test_flow(self):
+        self.assert_template(ServiceLane.Code.DIAGNOSTIC_TEST)
+
+    def test_report_review_flow(self):
+        self.assert_template(ServiceLane.Code.REPORT_REVIEW)
+
+    def test_medication_refill_flow(self):
+        self.assert_template(ServiceLane.Code.MEDICATION_REFILL)
+
+    def test_admin_billing_flow(self):
+        self.assert_template(ServiceLane.Code.ADMIN_BILLING_HELP)
+
+    def test_total_expected_minutes_equals_sum(self):
+        visit = self.make_lane_visit(ServiceLane.Code.DIAGNOSTIC_TEST)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        self.assertEqual(plan.total_expected_minutes, 50)
+
+    def test_department_bound_steps_use_visit_department(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION,
+                                     department=self.dept)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        steps = list(plan.steps.all())
+        self.assertIsNone(steps[0].department)  # Registration is a shared desk
+        self.assertEqual(steps[1].department, self.dept)  # Doctor consultation
+
+    def test_replace_existing_true_replaces_plan_and_steps(self):
+        visit = self.make_lane_visit(ServiceLane.Code.DIAGNOSTIC_TEST)
+        first = DiagnosticFlowService.generate_flow_plan(visit)
+        first_step_ids = set(first.steps.values_list('id', flat=True))
+        second = DiagnosticFlowService.generate_flow_plan(visit)
+        self.assertEqual(VisitFlowPlan.objects.filter(visit=visit).count(), 1)
+        self.assertNotEqual(first.pk, second.pk)
+        remaining_ids = set(DiagnosticStep.objects.values_list('id', flat=True))
+        self.assertFalse(first_step_ids & remaining_ids)
+        self.assertEqual(second.steps.count(), 5)
+
+    def test_replace_existing_false_rejects_duplicate(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        DiagnosticFlowService.generate_flow_plan(visit)
+        with self.assertRaises(ValidationError):
+            DiagnosticFlowService.generate_flow_plan(visit,
+                                                     replace_existing=False)
+
+    def test_failed_regeneration_leaves_existing_plan_intact(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        step_count = plan.steps.count()
+        with self.assertRaises(ValidationError):
+            DiagnosticFlowService.generate_flow_plan(visit,
+                                                     replace_existing=False)
+        plan.refresh_from_db()
+        self.assertEqual(plan.steps.count(), step_count)
+
+    def test_advance_pending_to_in_progress(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        step = plan.steps.first()
+        DiagnosticFlowService.advance_step(
+            step, DiagnosticStep.Status.IN_PROGRESS, now=self.now,
+        )
+        step.refresh_from_db()
+        self.assertEqual(step.status, DiagnosticStep.Status.IN_PROGRESS)
+        self.assertEqual(step.started_at, self.now)
+        self.assertIsNone(step.completed_at)
+
+    def test_advance_in_progress_to_done(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        step = plan.steps.first()
+        started = self.now - timedelta(minutes=5)
+        DiagnosticFlowService.advance_step(
+            step, DiagnosticStep.Status.IN_PROGRESS, now=started,
+        )
+        DiagnosticFlowService.advance_step(
+            step, DiagnosticStep.Status.DONE, now=self.now,
+        )
+        step.refresh_from_db()
+        self.assertEqual(step.status, DiagnosticStep.Status.DONE)
+        self.assertEqual(step.started_at, started)
+        self.assertEqual(step.completed_at, self.now)
+
+    def test_advance_rejects_invalid_transition(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        step = plan.steps.first()
+        with self.assertRaises(ValidationError):
+            DiagnosticFlowService.advance_step(
+                step, DiagnosticStep.Status.DONE, now=self.now,
+            )
+
+    def test_skip_from_pending_sets_completed_only(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        step = plan.steps.first()
+        DiagnosticFlowService.advance_step(
+            step, DiagnosticStep.Status.SKIPPED, now=self.now,
+        )
+        step.refresh_from_db()
+        self.assertEqual(step.status, DiagnosticStep.Status.SKIPPED)
+        self.assertIsNone(step.started_at)
+        self.assertEqual(step.completed_at, self.now)
+
+    def test_terminal_status_cannot_be_advanced(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        step = plan.steps.first()
+        DiagnosticFlowService.advance_step(
+            step, DiagnosticStep.Status.SKIPPED, now=self.now,
+        )
+        with self.assertRaises(ValidationError):
+            DiagnosticFlowService.advance_step(
+                step, DiagnosticStep.Status.IN_PROGRESS, now=self.now,
+            )
+
+    def test_sync_completes_visit_when_all_steps_done_or_skipped(self):
+        visit = self.make_lane_visit(ServiceLane.Code.MEDICATION_REFILL)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        steps = list(plan.steps.all())
+        DiagnosticFlowService.advance_step(
+            steps[0], DiagnosticStep.Status.SKIPPED, now=self.now,
+        )
+        DiagnosticFlowService.advance_step(
+            steps[1], DiagnosticStep.Status.IN_PROGRESS, now=self.now,
+        )
+        DiagnosticFlowService.advance_step(
+            steps[1], DiagnosticStep.Status.DONE, now=self.now,
+        )
+        visit.refresh_from_db()
+        self.assertEqual(visit.status, PatientVisit.Status.COMPLETED)
+        self.assertIsNotNone(visit.completed_at)
+
+    def test_sync_sets_in_diagnostic_for_diagnostic_step(self):
+        visit = self.make_lane_visit(ServiceLane.Code.DIAGNOSTIC_TEST)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        sample_step = plan.steps.get(
+            step_type=DiagnosticStep.StepType.SAMPLE_COLLECTION,
+        )
+        DiagnosticFlowService.advance_step(
+            sample_step, DiagnosticStep.Status.IN_PROGRESS, now=self.now,
+        )
+        visit.refresh_from_db()
+        self.assertEqual(visit.status, PatientVisit.Status.IN_DIAGNOSTIC)
+
+    def test_sync_sets_in_service_for_consultation_step(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        consult = plan.steps.get(
+            step_type=DiagnosticStep.StepType.DOCTOR_CONSULTATION,
+        )
+        DiagnosticFlowService.advance_step(
+            consult, DiagnosticStep.Status.IN_PROGRESS, now=self.now,
+        )
+        visit.refresh_from_db()
+        self.assertEqual(visit.status, PatientVisit.Status.IN_SERVICE)
+        self.assertIsNotNone(visit.started_at)
+
+    def test_sync_cancels_visit_when_all_steps_cancelled(self):
+        visit = self.make_lane_visit(ServiceLane.Code.MEDICATION_REFILL)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        for step in plan.steps.all():
+            DiagnosticFlowService.advance_step(
+                step, DiagnosticStep.Status.CANCELLED, now=self.now,
+            )
+        visit.refresh_from_db()
+        self.assertEqual(visit.status, PatientVisit.Status.CANCELLED)
+        self.assertIsNotNone(visit.cancelled_at)
+
+    def test_generate_creates_audit_log(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        DiagnosticFlowService.generate_flow_plan(visit)
+        self.assertTrue(
+            AuditLog.objects.filter(action='VISIT_FLOW_GENERATED').exists()
+        )
+
+    def test_advance_creates_audit_log(self):
+        visit = self.make_lane_visit(ServiceLane.Code.GENERAL_CONSULTATION)
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        DiagnosticFlowService.advance_step(
+            plan.steps.first(), DiagnosticStep.Status.IN_PROGRESS, now=self.now,
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(action='VISIT_FLOW_STEP_ADVANCED').exists()
+        )
+
+
+# ============================================================
+# Flow-plan API
+# ============================================================
+
+class FlowPlanAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.patient = make_patient()
+        self.lanes = make_all_lanes()
+        self.visit = make_intake_visit(
+            self.patient, 'Operational intake note',
+            service_lane=self.lanes[ServiceLane.Code.DIAGNOSTIC_TEST],
+        )
+        self.url = reverse('api:flow_plan', args=[self.visit.pk])
+        self.staff = User.objects.create_user(
+            username='flow_advisor', password='pass123',
+            role=User.Role.ADVISOR,
+        )
+
+    def test_anonymous_denied(self):
+        response = self.client.post(self.url, {}, format='json')
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+    def test_student_denied(self):
+        student = User.objects.create_user(
+            username='flow_student', password='pass123',
+            role=User.Role.STUDENT,
+        )
+        self.client.force_authenticate(user=student)
+        response = self.client.post(self.url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_staff_can_generate_flow_plan(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(VisitFlowPlan.objects.filter(visit=self.visit).exists())
+
+    def test_response_shape_includes_nested_steps(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, {}, format='json')
+        data = response.data
+        self.assertEqual(data['visit'], self.visit.pk)
+        self.assertEqual(data['visit_code'], self.visit.visit_code)
+        self.assertEqual(data['method'], 'RULE_BASED_V1')
+        self.assertEqual(data['total_expected_minutes'], 50)
+        self.assertTrue(data['is_current'])
+        self.assertIn('generated_at', data)
+        self.assertEqual(len(data['steps']), 5)
+        first_step = data['steps'][0]
+        for key in ('id', 'sequence', 'step_type', 'label', 'department',
+                    'status', 'expected_minutes', 'started_at', 'completed_at'):
+            self.assertIn(key, first_step)
+        self.assertEqual(
+            [step['sequence'] for step in data['steps']], [1, 2, 3, 4, 5],
+        )
+
+    def test_replace_existing_false_returns_400_when_plan_exists(self):
+        self.client.force_authenticate(user=self.staff)
+        first = self.client.post(self.url, {}, format='json')
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        second = self.client.post(
+            self.url, {'replace_existing': False}, format='json',
+        )
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_regenerate_with_default_replaces_plan(self):
+        self.client.force_authenticate(user=self.staff)
+        self.client.post(self.url, {}, format='json')
+        response = self.client.post(self.url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(
+            VisitFlowPlan.objects.filter(visit=self.visit).count(), 1,
+        )
+
+
+# ============================================================
+# Step-advance API
+# ============================================================
+
+class AdvanceStepAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.patient = make_patient()
+        self.lanes = make_all_lanes()
+        self.visit = make_intake_visit(
+            self.patient, 'Operational intake note',
+            service_lane=self.lanes[ServiceLane.Code.GENERAL_CONSULTATION],
+        )
+        self.plan = DiagnosticFlowService.generate_flow_plan(self.visit)
+        self.step = self.plan.steps.first()
+        self.url = reverse('api:advance_step', args=[self.step.pk])
+        self.staff = User.objects.create_user(
+            username='step_officer', password='pass123',
+            role=User.Role.SUPPORT_OFFICER,
+        )
+
+    def test_anonymous_denied(self):
+        response = self.client.post(self.url, {'status': 'IN_PROGRESS'},
+                                    format='json')
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+    def test_student_denied(self):
+        student = User.objects.create_user(
+            username='step_student', password='pass123',
+            role=User.Role.STUDENT,
+        )
+        self.client.force_authenticate(user=student)
+        response = self.client.post(self.url, {'status': 'IN_PROGRESS'},
+                                    format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_staff_can_advance_step(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, {'status': 'IN_PROGRESS'},
+                                    format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.step.refresh_from_db()
+        self.assertEqual(self.step.status, DiagnosticStep.Status.IN_PROGRESS)
+
+    def test_invalid_transition_returns_400(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, {'status': 'DONE'},
+                                    format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_response_shape_includes_status_and_timestamps(self):
+        self.client.force_authenticate(user=self.staff)
+        response = self.client.post(self.url, {'status': 'IN_PROGRESS'},
+                                    format='json')
+        data = response.data
+        for key in ('id', 'flow_plan', 'visit', 'visit_code', 'sequence',
+                    'step_type', 'label', 'department', 'status',
+                    'expected_minutes', 'started_at', 'completed_at'):
+            self.assertIn(key, data)
+        self.assertEqual(data['status'], 'IN_PROGRESS')
+        self.assertIsNotNone(data['started_at'])
+        self.assertIsNone(data['completed_at'])
+        self.assertEqual(data['visit_code'], self.visit.visit_code)
 
 
 # ============================================================

@@ -9,17 +9,22 @@ from rest_framework.views import APIView
 
 from catalog.models import Department, ServiceLane
 
-from .models import PatientVisit, QueueEntry, WaitTimeEstimate
+from .models import DiagnosticStep, PatientVisit, QueueEntry, WaitTimeEstimate
 from .permissions import IsClinicStaff
 from .serializers import (
+    AdvanceStepRequestSerializer,
     ClassificationResultSerializer,
     DepartmentSummarySerializer,
+    DiagnosticStepSerializer,
+    FlowPlanRequestSerializer,
     OrderedQueueItemSerializer,
+    VisitFlowPlanSerializer,
     WaitEstimateRequestSerializer,
     WaitTimeEstimateSerializer,
 )
 from .services import (
-    ClassificationService, PriorityQueueService, WaitTimeService,
+    ClassificationService, DiagnosticFlowService, PriorityQueueService,
+    WaitTimeService,
 )
 
 
@@ -139,3 +144,52 @@ class WaitEstimateView(APIView):
             'created_at': None,
         }
         return Response(data, status=status.HTTP_200_OK)
+
+
+class GenerateFlowPlanView(APIView):
+    """Generate (or regenerate) the operational flow plan for a visit."""
+
+    permission_classes = [IsAuthenticated, IsClinicStaff]
+
+    def post(self, request, visit_id):
+        visit = get_object_or_404(PatientVisit, pk=visit_id)
+        request_serializer = FlowPlanRequestSerializer(data=request.data)
+        request_serializer.is_valid(raise_exception=True)
+
+        try:
+            plan = DiagnosticFlowService.generate_flow_plan(
+                visit,
+                generated_by=request.user,
+                replace_existing=request_serializer.validated_data['replace_existing'],
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.messages)
+
+        serializer = VisitFlowPlanSerializer(plan)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class AdvanceDiagnosticStepView(APIView):
+    """Advance one flow-plan step through its status lifecycle."""
+
+    permission_classes = [IsAuthenticated, IsClinicStaff]
+
+    def post(self, request, step_id):
+        step = get_object_or_404(
+            DiagnosticStep.objects.select_related('flow_plan__visit'),
+            pk=step_id,
+        )
+        request_serializer = AdvanceStepRequestSerializer(data=request.data)
+        request_serializer.is_valid(raise_exception=True)
+
+        try:
+            step = DiagnosticFlowService.advance_step(
+                step,
+                request_serializer.validated_data['status'],
+                actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.messages)
+
+        serializer = DiagnosticStepSerializer(step)
+        return Response(serializer.data, status=status.HTTP_200_OK)

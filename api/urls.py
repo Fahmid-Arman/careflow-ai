@@ -1,7 +1,9 @@
 from django.urls import path
 
 from visits.api import (
+    AdvanceDiagnosticStepView,
     ClassifyVisitView,
+    GenerateFlowPlanView,
     OrderedQueueView,
     RecalculatePriorityView,
     WaitEstimateView,
@@ -21,4 +23,8 @@ urlpatterns = [
          RecalculatePriorityView.as_view(), name='recalculate_priority'),
     path('visits/<int:visit_id>/wait-estimate/',
          WaitEstimateView.as_view(), name='wait_estimate'),
+    path('visits/<int:visit_id>/flow-plan/',
+         GenerateFlowPlanView.as_view(), name='flow_plan'),
+    path('diagnostic-steps/<int:step_id>/advance/',
+         AdvanceDiagnosticStepView.as_view(), name='advance_step'),
 ]

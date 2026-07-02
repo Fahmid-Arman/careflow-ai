@@ -2,7 +2,10 @@ from rest_framework import serializers
 
 from catalog.models import Department, ServiceLane
 
-from .models import ClassificationResult, QueueEntry, WaitTimeEstimate
+from .models import (
+    ClassificationResult, DiagnosticStep, QueueEntry, VisitFlowPlan,
+    WaitTimeEstimate,
+)
 
 
 class ServiceLaneSummarySerializer(serializers.ModelSerializer):
@@ -86,3 +89,48 @@ class WaitEstimateRequestSerializer(serializers.Serializer):
         queryset=Department.objects.all(), required=False, allow_null=True,
     )
     persist = serializers.BooleanField(required=False, default=True)
+
+
+class DiagnosticStepSerializer(serializers.ModelSerializer):
+    """Serialize one flow-plan step, standalone or nested in a plan."""
+
+    visit = serializers.IntegerField(source='flow_plan.visit_id', read_only=True)
+    visit_code = serializers.CharField(source='flow_plan.visit.visit_code',
+                                       read_only=True)
+    department = DepartmentSummarySerializer(read_only=True)
+
+    class Meta:
+        model = DiagnosticStep
+        fields = [
+            'id', 'flow_plan', 'visit', 'visit_code', 'sequence', 'step_type',
+            'label', 'department', 'status', 'expected_minutes', 'started_at',
+            'completed_at',
+        ]
+        read_only_fields = fields
+
+
+class VisitFlowPlanSerializer(serializers.ModelSerializer):
+    """Serialize a flow plan with its ordered steps."""
+
+    visit_code = serializers.CharField(source='visit.visit_code', read_only=True)
+    steps = DiagnosticStepSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = VisitFlowPlan
+        fields = [
+            'id', 'visit', 'visit_code', 'method', 'total_expected_minutes',
+            'is_current', 'generated_at', 'steps',
+        ]
+        read_only_fields = fields
+
+
+class FlowPlanRequestSerializer(serializers.Serializer):
+    """Validate the request body of the flow-plan endpoint."""
+
+    replace_existing = serializers.BooleanField(required=False, default=True)
+
+
+class AdvanceStepRequestSerializer(serializers.Serializer):
+    """Validate the request body of the step-advance endpoint."""
+
+    status = serializers.ChoiceField(choices=DiagnosticStep.Status.choices)

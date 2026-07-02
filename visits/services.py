@@ -17,7 +17,8 @@ from audit.utils import log_action
 from catalog.models import ServiceLane
 
 from .models import (
-    ClassificationResult, PatientVisit, QueueEntry, WaitTimeEstimate,
+    ClassificationResult, DiagnosticStep, PatientVisit, QueueEntry,
+    VisitFlowPlan, WaitTimeEstimate,
 )
 
 VISIT_CODE_PREFIX = 'CFV'
@@ -801,3 +802,259 @@ class WaitTimeService:
             )
 
         return estimate
+
+
+class DiagnosticFlowService:
+    """Rule-based OPD and diagnostic flow planning.
+
+    Generates an ordered list of operational clinic steps for a visit based on
+    its service lane, and manages step status transitions. The plans describe
+    clinic workflow stations only — never diagnosis, treatment, or medical
+    advice.
+    """
+
+    METHOD = VisitFlowPlan.Method.RULE_BASED_V1
+
+    StepType = DiagnosticStep.StepType
+    StepStatus = DiagnosticStep.Status
+
+    # Ordered step templates per service lane: (step_type, label, minutes).
+    FLOW_TEMPLATES = {
+        ServiceLane.Code.EMERGENCY_ATTENTION: (
+            (StepType.URGENT_REVIEW, 'Urgent Review Desk', 5),
+            (StepType.EMERGENCY_DESK, 'Emergency Desk', 15),
+        ),
+        ServiceLane.Code.GENERAL_CONSULTATION: (
+            (StepType.REGISTRATION, 'Registration', 5),
+            (StepType.DOCTOR_CONSULTATION, 'Doctor Consultation', 12),
+        ),
+        ServiceLane.Code.FOLLOW_UP_VISIT: (
+            (StepType.REGISTRATION, 'Registration', 5),
+            (StepType.DOCTOR_CONSULTATION, 'Follow-up Consultation', 10),
+        ),
+        ServiceLane.Code.DIAGNOSTIC_TEST: (
+            (StepType.REGISTRATION, 'Registration', 5),
+            (StepType.PAYMENT, 'Payment Counter', 5),
+            (StepType.SAMPLE_COLLECTION, 'Sample Collection', 10),
+            (StepType.REPORT_COLLECTION, 'Report Collection', 20),
+            (StepType.DOCTOR_REVIEW, 'Doctor Review', 10),
+        ),
+        ServiceLane.Code.REPORT_REVIEW: (
+            (StepType.REGISTRATION, 'Registration', 5),
+            (StepType.REPORT_COLLECTION, 'Report Review Desk', 8),
+            (StepType.DOCTOR_REVIEW, 'Doctor Review', 10),
+        ),
+        ServiceLane.Code.MEDICATION_REFILL: (
+            (StepType.REGISTRATION, 'Registration', 5),
+            (StepType.PHARMACY, 'Medication Refill Desk', 8),
+        ),
+        ServiceLane.Code.ADMIN_BILLING_HELP: (
+            (StepType.REGISTRATION, 'Registration', 5),
+            (StepType.ADMIN_BILLING, 'Admin/Billing Desk', 10),
+        ),
+    }
+
+    # Step types that take place in the visit's routed department; other
+    # steps (registration, payment) are shared desks and stay unassigned in
+    # this version. No departments are created implicitly.
+    DEPARTMENT_BOUND_STEP_TYPES = (
+        StepType.DOCTOR_CONSULTATION,
+        StepType.DOCTOR_REVIEW,
+        StepType.EMERGENCY_DESK,
+    )
+
+    # Steps that indicate the visit is in a diagnostic stage rather than a
+    # consultation stage.
+    DIAGNOSTIC_STEP_TYPES = (
+        StepType.SAMPLE_COLLECTION,
+        StepType.IMAGING,
+        StepType.REPORT_COLLECTION,
+    )
+
+    # Allowed step status transitions; terminal states allow none.
+    ALLOWED_TRANSITIONS = {
+        StepStatus.PENDING: (StepStatus.IN_PROGRESS, StepStatus.SKIPPED,
+                             StepStatus.CANCELLED),
+        StepStatus.IN_PROGRESS: (StepStatus.DONE, StepStatus.CANCELLED),
+        StepStatus.DONE: (),
+        StepStatus.SKIPPED: (),
+        StepStatus.CANCELLED: (),
+    }
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+    @classmethod
+    def generate_flow_plan(cls, visit, *, generated_by=None,
+                           replace_existing=True):
+        """Generate and return the rule-based flow plan for a visit.
+
+        Requires the visit to have a service lane. Replaces any existing plan
+        (and its steps) when ``replace_existing`` is true; otherwise an
+        existing plan raises ``ValidationError``. All writes happen inside one
+        transaction, so a failed generation leaves the previous plan intact.
+        """
+        lane = visit.service_lane
+        if lane is None:
+            raise ValidationError(
+                'Visit has no service lane; classify the visit before '
+                'generating a flow plan.'
+            )
+        template = cls.FLOW_TEMPLATES.get(lane.code)
+        if template is None:
+            raise ValidationError(
+                f"No flow template is defined for service lane '{lane.code}'."
+            )
+
+        with transaction.atomic():
+            existing = VisitFlowPlan.objects.filter(visit=visit).first()
+            if existing is not None:
+                if not replace_existing:
+                    raise ValidationError(
+                        'A flow plan already exists for this visit.'
+                    )
+                existing.delete()  # cascades to its steps
+
+            total_minutes = sum(minutes for _, _, minutes in template)
+            plan = VisitFlowPlan(
+                visit=visit,
+                method=cls.METHOD,
+                total_expected_minutes=total_minutes,
+                generated_by=generated_by,
+            )
+            plan.full_clean()
+            plan.save()
+
+            for sequence, (step_type, label, minutes) in enumerate(template, start=1):
+                department = None
+                if (visit.department_id
+                        and step_type in cls.DEPARTMENT_BOUND_STEP_TYPES):
+                    department = visit.department
+                step = DiagnosticStep(
+                    flow_plan=plan,
+                    sequence=sequence,
+                    step_type=step_type,
+                    label=label,
+                    department=department,
+                    expected_minutes=minutes,
+                )
+                step.full_clean()
+                step.save()
+
+            log_action(
+                actor=generated_by,
+                action='VISIT_FLOW_GENERATED',
+                target=plan,
+                description=(
+                    f'Flow plan generated for visit {visit.visit_code} '
+                    f'({lane.code}): {len(template)} steps, '
+                    f'{total_minutes} expected minutes.'
+                ),
+                metadata={
+                    'visit_code': visit.visit_code,
+                    'lane_code': lane.code,
+                    'step_count': len(template),
+                    'total_expected_minutes': total_minutes,
+                    'replaced_existing': existing is not None,
+                },
+            )
+
+        return plan
+
+    @classmethod
+    def advance_step(cls, step, new_status, *, actor=None, now=None):
+        """Move a step to ``new_status`` and sync the visit status.
+
+        Valid transitions: PENDING to IN_PROGRESS/SKIPPED/CANCELLED and
+        IN_PROGRESS to DONE/CANCELLED. DONE, SKIPPED, and CANCELLED are
+        terminal. Timestamps are set on first entry into the matching status.
+        """
+        now = now or timezone.now()
+
+        valid_statuses = {value for value, _ in DiagnosticStep.Status.choices}
+        if new_status not in valid_statuses:
+            raise ValidationError(f"Unknown step status '{new_status}'.")
+
+        from_status = step.status
+        if new_status not in cls.ALLOWED_TRANSITIONS.get(from_status, ()):
+            raise ValidationError(
+                f"Invalid step transition {from_status} -> {new_status}."
+            )
+
+        with transaction.atomic():
+            step.status = new_status
+            if new_status == cls.StepStatus.IN_PROGRESS and step.started_at is None:
+                step.started_at = now
+            if new_status in DiagnosticStep.COMPLETED_STATUSES:
+                if step.completed_at is None:
+                    step.completed_at = now
+                if new_status == cls.StepStatus.DONE and step.started_at is None:
+                    step.started_at = now
+            step.full_clean()
+            step.save()
+
+            cls.sync_visit_status_from_steps(step.flow_plan, now=now)
+
+            log_action(
+                actor=actor,
+                action='VISIT_FLOW_STEP_ADVANCED',
+                target=step,
+                description=(
+                    f'Step {step.sequence} ({step.label}) of visit '
+                    f'{step.flow_plan.visit.visit_code} moved '
+                    f'{from_status} -> {new_status}.'
+                ),
+                metadata={
+                    'visit_code': step.flow_plan.visit.visit_code,
+                    'sequence': step.sequence,
+                    'step_type': step.step_type,
+                    'from_status': from_status,
+                    'to_status': new_status,
+                },
+            )
+
+        return step
+
+    @classmethod
+    def sync_visit_status_from_steps(cls, flow_plan, now=None):
+        """Update the visit status from the plan's step progress.
+
+        Deterministic rules: all steps DONE/SKIPPED completes the visit; all
+        steps CANCELLED cancels it; a step IN_PROGRESS puts the visit in
+        IN_DIAGNOSTIC (diagnostic step types) or IN_SERVICE. Mixed states with
+        no step in progress are left unchanged.
+        """
+        now = now or timezone.now()
+        steps = list(flow_plan.steps.all())
+        if not steps:
+            return flow_plan.visit
+
+        visit = flow_plan.visit
+        statuses = {step.status for step in steps}
+
+        if statuses <= {cls.StepStatus.DONE, cls.StepStatus.SKIPPED}:
+            visit.status = PatientVisit.Status.COMPLETED
+            if visit.completed_at is None:
+                visit.completed_at = now
+        elif statuses == {cls.StepStatus.CANCELLED}:
+            visit.status = PatientVisit.Status.CANCELLED
+            if visit.cancelled_at is None:
+                visit.cancelled_at = now
+        else:
+            in_progress = [step for step in steps
+                           if step.status == cls.StepStatus.IN_PROGRESS]
+            if not in_progress:
+                # Mixed pending/terminal states with nothing active: no
+                # unambiguous visit status, so leave it unchanged.
+                return visit
+            active = min(in_progress, key=lambda step: step.sequence)
+            if active.step_type in cls.DIAGNOSTIC_STEP_TYPES:
+                visit.status = PatientVisit.Status.IN_DIAGNOSTIC
+            else:
+                visit.status = PatientVisit.Status.IN_SERVICE
+            if visit.started_at is None:
+                visit.started_at = now
+
+        visit.full_clean()
+        visit.save()
+        return visit
