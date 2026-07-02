@@ -1,7 +1,8 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
-from django.db.models import CheckConstraint, Index, Q, UniqueConstraint
+from django.db.models import CheckConstraint, F, Index, Q, UniqueConstraint
 from django.utils import timezone
 
 
@@ -428,3 +429,125 @@ class ClassificationResult(models.Model):
             f'{self.visit.visit_code} → {self.predicted_lane.code} '
             f'({self.confidence})'
         )
+
+
+class WaitTimeEstimate(models.Model):
+    """A snapshot of queue waiting-time estimation for a patient visit.
+
+    Each estimate records how long a visit is expected to wait in a department
+    queue plus its expected service time, together with the calculation inputs
+    that produced the numbers. Estimates are operational planning aids only.
+    """
+
+    class Method(models.TextChoices):
+        DETERMINISTIC_V1 = 'DETERMINISTIC_V1', 'Deterministic v1'
+
+    visit = models.ForeignKey(
+        PatientVisit,
+        on_delete=models.CASCADE,
+        related_name='wait_time_estimates',
+        help_text='The visit this estimate belongs to.',
+    )
+    department = models.ForeignKey(
+        'catalog.Department',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='wait_time_estimates',
+        help_text='The department queue this estimate was calculated for.',
+    )
+    queue_entry = models.ForeignKey(
+        QueueEntry,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='wait_time_estimates',
+        help_text='The queue entry this estimate was calculated from, if any.',
+    )
+    queue_wait_minutes = models.PositiveIntegerField(
+        help_text='Estimated minutes the visit will wait in the queue.',
+    )
+    service_minutes = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text='Estimated minutes needed to serve the visit.',
+    )
+    total_minutes = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text='Estimated total minutes: queue wait plus service time.',
+    )
+    method = models.CharField(
+        max_length=20,
+        choices=Method.choices,
+        default=Method.DETERMINISTIC_V1,
+        help_text='How this estimate was produced.',
+    )
+    inputs = models.JSONField(
+        help_text='Calculation inputs: patients ahead, capacity, and assumptions.',
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='wait_time_estimates',
+        help_text='Staff user who requested this estimate (null for system runs).',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Wait Time Estimate'
+        verbose_name_plural = 'Wait Time Estimates'
+        ordering = ['-created_at']
+        indexes = [
+            Index(fields=['visit', 'created_at'], name='wte_visit_created_idx'),
+            Index(fields=['department', 'created_at'], name='wte_dept_created_idx'),
+            Index(fields=['method'], name='wte_method_idx'),
+        ]
+        constraints = [
+            CheckConstraint(
+                condition=Q(queue_wait_minutes__gte=0),
+                name='wte_queue_wait_non_negative',
+            ),
+            CheckConstraint(
+                condition=Q(service_minutes__gt=0),
+                name='wte_service_minutes_positive',
+            ),
+            CheckConstraint(
+                condition=Q(total_minutes__gt=0),
+                name='wte_total_minutes_positive',
+            ),
+            CheckConstraint(
+                condition=Q(total_minutes__gte=F('service_minutes')),
+                name='wte_total_gte_service',
+            ),
+        ]
+
+    def clean(self):
+        errors = {}
+
+        if not self.inputs:
+            errors['inputs'] = 'Calculation inputs must not be empty.'
+
+        if (self.total_minutes is not None and self.service_minutes is not None
+                and self.total_minutes < self.service_minutes):
+            errors['total_minutes'] = (
+                'Total minutes cannot be less than service minutes.'
+            )
+
+        if self.queue_entry_id:
+            if self.visit_id and self.queue_entry.visit_id != self.visit_id:
+                errors['queue_entry'] = (
+                    'Queue entry must belong to the same visit as this estimate.'
+                )
+            if (self.department_id
+                    and self.queue_entry.department_id != self.department_id):
+                errors['department'] = (
+                    'Department must match the queue entry department.'
+                )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return f'{self.visit.visit_code} — {self.total_minutes} min'

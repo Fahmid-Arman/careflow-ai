@@ -1,6 +1,8 @@
 from django.contrib import admin
 
-from .models import ClassificationResult, PatientVisit, QueueEntry
+from .models import (
+    ClassificationResult, PatientVisit, QueueEntry, WaitTimeEstimate,
+)
 
 
 @admin.register(PatientVisit)
@@ -41,4 +43,17 @@ class QueueEntryAdmin(admin.ModelAdmin):
     search_fields = ('visit__visit_code', 'department__code')
     ordering = ('-enqueued_at',)
     autocomplete_fields = ('visit', 'department', 'service_lane', 'assigned_provider')
+    readonly_fields = ('created_at', 'updated_at')
+
+
+@admin.register(WaitTimeEstimate)
+class WaitTimeEstimateAdmin(admin.ModelAdmin):
+    list_display = (
+        'visit', 'department', 'queue_wait_minutes', 'service_minutes',
+        'total_minutes', 'method', 'created_at',
+    )
+    list_filter = ('method', 'department')
+    search_fields = ('visit__visit_code', 'department__code')
+    ordering = ('-created_at',)
+    autocomplete_fields = ('visit', 'department', 'queue_entry', 'created_by')
     readonly_fields = ('created_at', 'updated_at')

@@ -5,15 +5,20 @@ live here so the business logic stays in one testable place and model
 ``save()`` remains simple. Priority scoring is intentionally not implemented in
 this phase; priority scores stay at their default of 0 unless supplied.
 """
+import math
+from collections import Counter
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from audit.utils import log_action
 from catalog.models import ServiceLane
 
-from .models import ClassificationResult, PatientVisit, QueueEntry
+from .models import (
+    ClassificationResult, PatientVisit, QueueEntry, WaitTimeEstimate,
+)
 
 VISIT_CODE_PREFIX = 'CFV'
 VISIT_CODE_PADDING = 6
@@ -421,3 +426,378 @@ class ClassificationService:
             )
 
         return result
+
+
+class PriorityQueueService:
+    """Deterministic queue priority scoring and ordering.
+
+    Scores are plain integers: they are relative ranking weights stored in
+    ``PositiveIntegerField`` columns, integer arithmetic is identical on every
+    platform, and integers serialize cleanly to JSON. The waiting-time factor
+    of 0.5 points per minute is implemented as floor division by two.
+    """
+
+    DEFAULT_LANE_PRIORITY = 30
+    RISK_COMPONENT = 25
+    APPOINTMENT_COMPONENT = 10
+    LOAD_PENALTY_PER_ENTRY = 2
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _minutes_waited(visit, now):
+        delta_seconds = (now - visit.arrival_time).total_seconds()
+        return max(0, int(delta_seconds // 60))
+
+    @classmethod
+    def _department_load(cls, visit, department):
+        """Count other visits' active queue entries in the department."""
+        if department is None:
+            return 0
+        return (
+            QueueEntry.objects
+            .filter(department=department, state__in=QueueEntry.ACTIVE_STATES)
+            .exclude(visit=visit)
+            .count()
+        )
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+    @classmethod
+    def calculate_priority_score(cls, visit, department=None, now=None,
+                                 department_load=None):
+        """Return ``{'score', 'tier', 'breakdown'}`` for a visit.
+
+        Tier 0 is reserved for emergency-lane visits and CRITICAL urgency;
+        everything else is tier 1. The score never goes below zero. Passing
+        ``now`` makes the waiting-time component deterministic in tests, and
+        ``department_load`` lets callers supply a precomputed load count.
+        """
+        now = now or timezone.now()
+        department = department or visit.department
+
+        lane = visit.service_lane
+        lane_priority = lane.base_priority if lane else cls.DEFAULT_LANE_PRIORITY
+        minutes_waited = cls._minutes_waited(visit, now)
+        waiting_component = minutes_waited // 2
+        risk_component = cls.RISK_COMPONENT if visit.risk_flag else 0
+        appointment_component = (
+            cls.APPOINTMENT_COMPONENT
+            if visit.visit_type == PatientVisit.VisitType.APPOINTMENT else 0
+        )
+        if department_load is None:
+            department_load = cls._department_load(visit, department)
+        load_penalty = department_load * cls.LOAD_PENALTY_PER_ENTRY
+
+        raw_score = (lane_priority + waiting_component + risk_component
+                     + appointment_component - load_penalty)
+        score = max(0, raw_score)
+
+        is_emergency_lane = bool(
+            lane and lane.code == ServiceLane.Code.EMERGENCY_ATTENTION
+        )
+        tier = 0 if (is_emergency_lane
+                     or visit.urgency_hint == PatientVisit.UrgencyHint.CRITICAL) else 1
+
+        breakdown = {
+            'lane_code': lane.code if lane else None,
+            'lane_priority': lane_priority,
+            'minutes_waited': minutes_waited,
+            'waiting_time_component': waiting_component,
+            'risk_component': risk_component,
+            'appointment_component': appointment_component,
+            'department_load': department_load,
+            'department_load_penalty': load_penalty,
+            'raw_score': raw_score,
+        }
+        return {'score': score, 'tier': tier, 'breakdown': breakdown}
+
+    @classmethod
+    def recalculate_visit_priority(cls, visit, department=None, now=None,
+                                   actor=None):
+        """Calculate the visit's priority and persist it.
+
+        Updates ``visit.priority_score`` and the priority score of the visit's
+        active queue entries (scoped to ``department`` when one is resolvable).
+        Returns ``{'visit', 'score', 'tier', 'breakdown'}``.
+        """
+        department = department or visit.department
+        result = cls.calculate_priority_score(visit, department=department, now=now)
+
+        with transaction.atomic():
+            visit.priority_score = result['score']
+            visit.full_clean()
+            visit.save()
+
+            entries = QueueEntry.objects.filter(
+                visit=visit, state__in=QueueEntry.ACTIVE_STATES,
+            )
+            if department is not None:
+                entries = entries.filter(department=department)
+            for entry in entries:
+                entry.priority_score = result['score']
+                entry.full_clean()
+                entry.save()
+
+            log_action(
+                actor=actor,
+                action='VISIT_PRIORITY_RECALCULATED',
+                target=visit,
+                description=(
+                    f'Priority recalculated for visit {visit.visit_code}: '
+                    f"score {result['score']} (tier {result['tier']})."
+                ),
+                metadata={
+                    'visit_code': visit.visit_code,
+                    'score': result['score'],
+                    'tier': result['tier'],
+                    'breakdown': result['breakdown'],
+                },
+            )
+
+        return {
+            'visit': visit,
+            'score': result['score'],
+            'tier': result['tier'],
+            'breakdown': result['breakdown'],
+        }
+
+    @classmethod
+    def get_ordered_queue(cls, department=None, service_lane=None,
+                          include_states=None, now=None):
+        """Return queue entries in deterministic service order.
+
+        Scores are computed in memory and never saved here: listing a queue is
+        a read operation, and waiting-time components change continuously, so
+        persisting on read would mutate data as a side effect. Persisted scores
+        are updated explicitly via ``recalculate_visit_priority``.
+
+        Ordering: tier ascending, score descending, enqueued_at ascending,
+        visit_code ascending as the final tie-breaker.
+        """
+        now = now or timezone.now()
+        states = list(include_states) if include_states else list(QueueEntry.ACTIVE_STATES)
+
+        entries = (
+            QueueEntry.objects
+            .filter(state__in=states)
+            .select_related('visit', 'visit__patient', 'visit__service_lane',
+                            'department', 'service_lane')
+        )
+        if department is not None:
+            entries = entries.filter(department=department)
+        if service_lane is not None:
+            entries = entries.filter(service_lane=service_lane)
+
+        # Precompute active load per department with one query so each visit's
+        # own active entry is excluded from its penalty.
+        load_by_department = Counter(
+            QueueEntry.objects
+            .filter(state__in=QueueEntry.ACTIVE_STATES)
+            .values_list('department_id', flat=True)
+        )
+
+        items = []
+        for entry in entries:
+            own_active = 1 if entry.state in QueueEntry.ACTIVE_STATES else 0
+            department_load = max(
+                0, load_by_department.get(entry.department_id, 0) - own_active,
+            )
+            result = cls.calculate_priority_score(
+                entry.visit,
+                department=entry.department,
+                now=now,
+                department_load=department_load,
+            )
+            sort_key = (result['tier'], -result['score'], entry.enqueued_at,
+                        entry.visit.visit_code)
+            items.append({
+                'queue_entry': entry,
+                'visit': entry.visit,
+                'score': result['score'],
+                'tier': result['tier'],
+                'breakdown': result['breakdown'],
+                'sort_key': sort_key,
+            })
+
+        items.sort(key=lambda item: item['sort_key'])
+        return items
+
+
+class WaitTimeService:
+    """Deterministic waiting-time estimation for patient visits.
+
+    Estimates use simple operational assumptions: the wait is the total
+    service minutes of everyone ahead in the department queue divided by the
+    department's parallel capacity, rounded up.
+    """
+
+    METHOD = WaitTimeEstimate.Method.DETERMINISTIC_V1
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def get_service_minutes_for_visit(visit, department, queue_entry=None):
+        """Return ``(minutes, source)`` for the visit's expected service time.
+
+        Resolution order: queue entry provider, visit provider, service lane
+        baseline, then department baseline.
+        """
+        if queue_entry is not None and queue_entry.assigned_provider_id:
+            return (
+                queue_entry.assigned_provider.average_consultation_minutes,
+                'queue_entry.assigned_provider.average_consultation_minutes',
+            )
+        if visit.assigned_provider_id:
+            return (
+                visit.assigned_provider.average_consultation_minutes,
+                'visit.assigned_provider.average_consultation_minutes',
+            )
+        if visit.service_lane_id:
+            return (
+                visit.service_lane.base_service_minutes,
+                'visit.service_lane.base_service_minutes',
+            )
+        return (
+            department.base_service_minutes,
+            'department.base_service_minutes',
+        )
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+    @classmethod
+    def estimate_wait_time(cls, visit, department=None, queue_entry=None,
+                           created_by=None, persist=True, now=None):
+        """Estimate queue wait, service, and total minutes for a visit.
+
+        Returns a saved ``WaitTimeEstimate`` when ``persist`` is true, or a
+        dict of the calculated fields when it is false. Raises
+        ``ValidationError`` when no department can be resolved or the queue
+        entry does not match the visit/department.
+        """
+        now = now or timezone.now()
+
+        if queue_entry is not None:
+            if queue_entry.visit_id != visit.pk:
+                raise ValidationError(
+                    'Queue entry does not belong to this visit.'
+                )
+            if department is not None and queue_entry.department_id != department.pk:
+                raise ValidationError(
+                    'Queue entry department does not match the requested department.'
+                )
+
+        department = (
+            department
+            or (queue_entry.department if queue_entry else None)
+            or visit.department
+        )
+        if department is None:
+            raise ValidationError(
+                'A department is required to estimate waiting time.'
+            )
+
+        ordered = PriorityQueueService.get_ordered_queue(
+            department=department, now=now,
+        )
+
+        # Entries ahead: everything before this visit's active entry, or —
+        # when the visit is not queued yet — everything that would sort before
+        # its hypothetical position (own score, enqueued now).
+        position_basis = 'active_queue_entry'
+        ahead = None
+        for index, item in enumerate(ordered):
+            if item['visit'].pk == visit.pk:
+                ahead = ordered[:index]
+                break
+        if ahead is None:
+            position_basis = 'hypothetical_position'
+            own = PriorityQueueService.calculate_priority_score(
+                visit, department=department, now=now,
+            )
+            own_key = (own['tier'], -own['score'], now, visit.visit_code)
+            ahead = [item for item in ordered if item['sort_key'] < own_key]
+
+        sum_service_minutes_ahead = 0
+        for item in ahead:
+            minutes, _ = cls.get_service_minutes_for_visit(
+                item['visit'], department, queue_entry=item['queue_entry'],
+            )
+            sum_service_minutes_ahead += minutes
+
+        capacity = max(1, department.parallel_capacity)
+        queue_wait_minutes = (
+            math.ceil(sum_service_minutes_ahead / capacity)
+            if sum_service_minutes_ahead else 0
+        )
+        service_minutes, service_minutes_source = cls.get_service_minutes_for_visit(
+            visit, department, queue_entry=queue_entry,
+        )
+        total_minutes = queue_wait_minutes + service_minutes
+
+        inputs = {
+            'patients_ahead': len(ahead),
+            'sum_service_minutes_ahead': sum_service_minutes_ahead,
+            'parallel_capacity': capacity,
+            'service_minutes': service_minutes,
+            'service_minutes_source': service_minutes_source,
+            'position_basis': position_basis,
+            'department_code': department.code,
+            'active_states_considered': [str(s) for s in QueueEntry.ACTIVE_STATES],
+            'calculated_at': now.isoformat(),
+            'calculation': (
+                'queue_wait = ceil(sum_service_minutes_ahead / parallel_capacity); '
+                'total = queue_wait + service_minutes'
+            ),
+        }
+
+        if not persist:
+            return {
+                'visit': visit,
+                'department': department,
+                'queue_entry': queue_entry,
+                'queue_wait_minutes': queue_wait_minutes,
+                'service_minutes': service_minutes,
+                'total_minutes': total_minutes,
+                'method': str(cls.METHOD),
+                'inputs': inputs,
+            }
+
+        with transaction.atomic():
+            estimate = WaitTimeEstimate(
+                visit=visit,
+                department=department,
+                queue_entry=queue_entry,
+                queue_wait_minutes=queue_wait_minutes,
+                service_minutes=service_minutes,
+                total_minutes=total_minutes,
+                method=cls.METHOD,
+                inputs=inputs,
+                created_by=created_by,
+            )
+            estimate.full_clean()
+            estimate.save()
+
+            log_action(
+                actor=created_by,
+                action='WAIT_ESTIMATE_GENERATED',
+                target=estimate,
+                description=(
+                    f'Wait-time estimate generated for visit {visit.visit_code}: '
+                    f'{queue_wait_minutes} min wait + {service_minutes} min '
+                    f'service = {total_minutes} min total.'
+                ),
+                metadata={
+                    'visit_code': visit.visit_code,
+                    'department_code': department.code,
+                    'queue_wait_minutes': queue_wait_minutes,
+                    'service_minutes': service_minutes,
+                    'total_minutes': total_minutes,
+                },
+            )
+
+        return estimate

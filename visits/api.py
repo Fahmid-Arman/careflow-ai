@@ -7,10 +7,20 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import PatientVisit
+from catalog.models import Department, ServiceLane
+
+from .models import PatientVisit, QueueEntry, WaitTimeEstimate
 from .permissions import IsClinicStaff
-from .serializers import ClassificationResultSerializer
-from .services import ClassificationService
+from .serializers import (
+    ClassificationResultSerializer,
+    DepartmentSummarySerializer,
+    OrderedQueueItemSerializer,
+    WaitEstimateRequestSerializer,
+    WaitTimeEstimateSerializer,
+)
+from .services import (
+    ClassificationService, PriorityQueueService, WaitTimeService,
+)
 
 
 class ClassifyVisitView(APIView):
@@ -28,3 +38,104 @@ class ClassifyVisitView(APIView):
             raise DRFValidationError(exc.messages)
         serializer = ClassificationResultSerializer(result)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+class OrderedQueueView(APIView):
+    """Return the active queue in deterministic service order."""
+
+    permission_classes = [IsAuthenticated, IsClinicStaff]
+
+    def get(self, request):
+        department = self._resolve(Department, request.query_params.get('department'))
+        service_lane = self._resolve(ServiceLane, request.query_params.get('service_lane'))
+
+        include_states = None
+        state = request.query_params.get('state')
+        if state:
+            valid_states = {value for value, _ in QueueEntry.State.choices}
+            if state not in valid_states:
+                raise DRFValidationError({'state': f"Invalid state '{state}'."})
+            include_states = [state]
+
+        items = PriorityQueueService.get_ordered_queue(
+            department=department,
+            service_lane=service_lane,
+            include_states=include_states,
+        )
+        serializer = OrderedQueueItemSerializer(items, many=True)
+        return Response({'count': len(items), 'results': serializer.data})
+
+    @staticmethod
+    def _resolve(model, value):
+        """Resolve a query parameter as a primary key or a unique code."""
+        if value in (None, ''):
+            return None
+        if value.isdigit():
+            return get_object_or_404(model, pk=int(value))
+        return get_object_or_404(model, code=value)
+
+
+class RecalculatePriorityView(APIView):
+    """Recalculate and persist the priority score for a visit."""
+
+    permission_classes = [IsAuthenticated, IsClinicStaff]
+
+    def post(self, request, visit_id):
+        visit = get_object_or_404(PatientVisit, pk=visit_id)
+        try:
+            result = PriorityQueueService.recalculate_visit_priority(
+                visit, actor=request.user,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.messages)
+        return Response({
+            'visit': visit.pk,
+            'visit_code': visit.visit_code,
+            'priority_score': result['score'],
+            'tier': result['tier'],
+            'breakdown': result['breakdown'],
+        })
+
+
+class WaitEstimateView(APIView):
+    """Generate a wait-time estimate for a visit."""
+
+    permission_classes = [IsAuthenticated, IsClinicStaff]
+
+    def post(self, request, visit_id):
+        visit = get_object_or_404(PatientVisit, pk=visit_id)
+        request_serializer = WaitEstimateRequestSerializer(data=request.data)
+        request_serializer.is_valid(raise_exception=True)
+        params = request_serializer.validated_data
+
+        try:
+            outcome = WaitTimeService.estimate_wait_time(
+                visit,
+                department=params.get('department'),
+                queue_entry=params.get('queue_entry'),
+                created_by=request.user,
+                persist=params.get('persist', True),
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(exc.messages)
+
+        if isinstance(outcome, WaitTimeEstimate):
+            serializer = WaitTimeEstimateSerializer(outcome)
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+        # persist=False: same shape without a database row.
+        queue_entry = outcome['queue_entry']
+        data = {
+            'id': None,
+            'visit': visit.pk,
+            'visit_code': visit.visit_code,
+            'department': DepartmentSummarySerializer(outcome['department']).data,
+            'queue_entry': queue_entry.pk if queue_entry else None,
+            'queue_wait_minutes': outcome['queue_wait_minutes'],
+            'service_minutes': outcome['service_minutes'],
+            'total_minutes': outcome['total_minutes'],
+            'method': outcome['method'],
+            'inputs': outcome['inputs'],
+            'created_at': None,
+        }
+        return Response(data, status=status.HTTP_200_OK)
