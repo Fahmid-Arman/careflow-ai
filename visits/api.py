@@ -2,7 +2,10 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.shortcuts import get_object_or_404
 
 from rest_framework import status
-from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.exceptions import (
+    PermissionDenied,
+    ValidationError as DRFValidationError,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -12,7 +15,17 @@ from catalog.models import Department, ServiceLane
 from .models import (
     DiagnosticStep, PatientVisit, QueueEntry, StaffOverride, WaitTimeEstimate,
 )
-from .permissions import IsClinicStaff
+from .permissions import (
+    CanAdvanceDiagnosticStep,
+    CanClassifyVisit,
+    CanCreateStaffOverride,
+    CanEstimateWaitTime,
+    CanGenerateFlowPlan,
+    CanRecalculatePriority,
+    IsClinicStaff,
+    resolve_override_step,
+    role_may_act_on_step_type,
+)
 from .serializers import (
     AdvanceStepRequestSerializer,
     ClassificationResultSerializer,
@@ -35,7 +48,7 @@ from .services import (
 class ClassifyVisitView(APIView):
     """Run service-lane classification for a visit and return the result."""
 
-    permission_classes = [IsAuthenticated, IsClinicStaff]
+    permission_classes = [IsAuthenticated, CanClassifyVisit]
 
     def post(self, request, visit_id):
         visit = get_object_or_404(PatientVisit, pk=visit_id)
@@ -87,7 +100,7 @@ class OrderedQueueView(APIView):
 class RecalculatePriorityView(APIView):
     """Recalculate and persist the priority score for a visit."""
 
-    permission_classes = [IsAuthenticated, IsClinicStaff]
+    permission_classes = [IsAuthenticated, CanRecalculatePriority]
 
     def post(self, request, visit_id):
         visit = get_object_or_404(PatientVisit, pk=visit_id)
@@ -109,7 +122,7 @@ class RecalculatePriorityView(APIView):
 class WaitEstimateView(APIView):
     """Generate a wait-time estimate for a visit."""
 
-    permission_classes = [IsAuthenticated, IsClinicStaff]
+    permission_classes = [IsAuthenticated, CanEstimateWaitTime]
 
     def post(self, request, visit_id):
         visit = get_object_or_404(PatientVisit, pk=visit_id)
@@ -153,7 +166,7 @@ class WaitEstimateView(APIView):
 class GenerateFlowPlanView(APIView):
     """Generate (or regenerate) the operational flow plan for a visit."""
 
-    permission_classes = [IsAuthenticated, IsClinicStaff]
+    permission_classes = [IsAuthenticated, CanGenerateFlowPlan]
 
     def post(self, request, visit_id):
         visit = get_object_or_404(PatientVisit, pk=visit_id)
@@ -176,13 +189,17 @@ class GenerateFlowPlanView(APIView):
 class AdvanceDiagnosticStepView(APIView):
     """Advance one flow-plan step through its status lifecycle."""
 
-    permission_classes = [IsAuthenticated, IsClinicStaff]
+    permission_classes = [IsAuthenticated, CanAdvanceDiagnosticStep]
 
     def post(self, request, step_id):
         step = get_object_or_404(
-            DiagnosticStep.objects.select_related('flow_plan__visit'),
+            DiagnosticStep.objects.select_related(
+                'flow_plan__visit', 'flow_plan__visit__assigned_provider',
+            ),
             pk=step_id,
         )
+        # Object-level check: step type and (for providers) step ownership.
+        self.check_object_permissions(request, step)
         request_serializer = AdvanceStepRequestSerializer(data=request.data)
         request_serializer.is_valid(raise_exception=True)
 
@@ -200,15 +217,33 @@ class AdvanceDiagnosticStepView(APIView):
 
 
 class StaffOverrideView(APIView):
-    """Record staff accept/override decisions and list a visit's history."""
+    """Record staff accept/override decisions and list a visit's history.
 
-    permission_classes = [IsAuthenticated, IsClinicStaff]
+    POST permissions depend on the requested override_type; GET is open to any
+    clinic staff role.
+    """
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsAuthenticated(), CanCreateStaffOverride()]
+        return [IsAuthenticated(), IsClinicStaff()]
 
     def post(self, request, visit_id):
         visit = get_object_or_404(PatientVisit, pk=visit_id)
         request_serializer = StaffOverrideCreateSerializer(data=request.data)
         request_serializer.is_valid(raise_exception=True)
         params = request_serializer.validated_data
+
+        # STEP_STATUS overrides carry the same step-type restriction as the
+        # step-advance endpoint. An unresolvable step is left to the service to
+        # reject with a 400.
+        if params['override_type'] == StaffOverride.OverrideType.STEP_STATUS:
+            step = resolve_override_step(params)
+            if step is not None and not role_may_act_on_step_type(
+                    request.user.role, step.step_type):
+                raise PermissionDenied(
+                    'Your role may not act on this step type.'
+                )
 
         try:
             override = OverrideService.record_decision(

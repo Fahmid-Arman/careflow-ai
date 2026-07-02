@@ -646,10 +646,9 @@ class ClassifyVisitAPITests(TestCase):
         response = self.client.post(self.url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_clinic_staff_roles_can_classify(self):
+    def test_classify_allowed_roles_can_classify(self):
         for role in (User.Role.ADMIN, User.Role.FRONT_DESK,
-                     User.Role.TRIAGE_NURSE, User.Role.PROVIDER,
-                     User.Role.DIAGNOSTIC_STAFF):
+                     User.Role.TRIAGE_NURSE):
             user = User.objects.create_user(
                 username=f'cls_{role.lower()}', password='pass123', role=role,
             )
@@ -1861,8 +1860,8 @@ class AdvanceStepAPITests(TestCase):
         self.step = self.plan.steps.first()
         self.url = reverse('api:advance_step', args=[self.step.pk])
         self.staff = User.objects.create_user(
-            username='step_provider', password='pass123',
-            role=User.Role.PROVIDER,
+            username='step_admin', password='pass123',
+            role=User.Role.ADMIN,
         )
 
     def test_anonymous_denied(self):
@@ -2440,6 +2439,341 @@ class StaffOverrideAPITests(TestCase):
         self.assertIn(
             response.status_code,
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+
+# ============================================================
+# Granular clinic API permissions
+# ============================================================
+
+class GranularPermissionBase(TestCase):
+    """Shared setup and helpers for endpoint permission-matrix tests."""
+
+    def setUp(self):
+        self.patient = make_patient()
+        self.lanes = make_all_lanes()
+        self.dept = make_department()
+        self.visit = make_intake_visit(
+            self.patient, 'Came for a blood test today',
+            service_lane=self.lanes[ServiceLane.Code.DIAGNOSTIC_TEST],
+            department=self.dept,
+        )
+        self._user_counter = 0
+
+    def client_for(self, role):
+        self._user_counter += 1
+        user = User.objects.create_user(
+            username=f'perm_{role.lower()}_{self._user_counter}',
+            password='pass123', role=role,
+        )
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def assert_role_access(self, make_request, allowed, denied):
+        for role in allowed:
+            response = make_request(self.client_for(role))
+            self.assertTrue(
+                200 <= response.status_code < 300,
+                msg=f'{role} should be allowed (got {response.status_code}).',
+            )
+        for role in denied:
+            response = make_request(self.client_for(role))
+            self.assertEqual(
+                response.status_code, status.HTTP_403_FORBIDDEN,
+                msg=f'{role} should be denied (got {response.status_code}).',
+            )
+        anon = make_request(APIClient())
+        self.assertIn(
+            anon.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+
+class ClassifyPermissionTests(GranularPermissionBase):
+
+    def test_matrix(self):
+        url = reverse('api:classify_visit', args=[self.visit.pk])
+        self.assert_role_access(
+            lambda c: c.post(url, {}, format='json'),
+            allowed=(User.Role.ADMIN, User.Role.FRONT_DESK, User.Role.TRIAGE_NURSE),
+            denied=(User.Role.PROVIDER, User.Role.DIAGNOSTIC_STAFF,
+                    User.Role.ADVISOR, User.Role.STUDENT),
+        )
+
+
+class QueuePermissionTests(GranularPermissionBase):
+
+    def test_matrix(self):
+        url = reverse('api:queue')
+        self.assert_role_access(
+            lambda c: c.get(url),
+            allowed=(User.Role.ADMIN, User.Role.FRONT_DESK, User.Role.TRIAGE_NURSE,
+                     User.Role.PROVIDER, User.Role.DIAGNOSTIC_STAFF),
+            denied=(User.Role.ADVISOR, User.Role.STUDENT),
+        )
+
+
+class RecalculatePriorityPermissionTests(GranularPermissionBase):
+
+    def test_matrix(self):
+        url = reverse('api:recalculate_priority', args=[self.visit.pk])
+        self.assert_role_access(
+            lambda c: c.post(url, {}, format='json'),
+            allowed=(User.Role.ADMIN, User.Role.TRIAGE_NURSE),
+            denied=(User.Role.FRONT_DESK, User.Role.PROVIDER,
+                    User.Role.DIAGNOSTIC_STAFF, User.Role.ADVISOR),
+        )
+
+
+class WaitEstimatePermissionTests(GranularPermissionBase):
+
+    def test_matrix(self):
+        url = reverse('api:wait_estimate', args=[self.visit.pk])
+        self.assert_role_access(
+            lambda c: c.post(url, {}, format='json'),
+            allowed=(User.Role.ADMIN, User.Role.FRONT_DESK,
+                     User.Role.TRIAGE_NURSE, User.Role.DIAGNOSTIC_STAFF),
+            denied=(User.Role.PROVIDER, User.Role.ADVISOR),
+        )
+
+
+class FlowPlanPermissionTests(GranularPermissionBase):
+
+    def test_matrix(self):
+        url = reverse('api:flow_plan', args=[self.visit.pk])
+        self.assert_role_access(
+            lambda c: c.post(url, {}, format='json'),
+            allowed=(User.Role.ADMIN, User.Role.TRIAGE_NURSE,
+                     User.Role.DIAGNOSTIC_STAFF),
+            denied=(User.Role.FRONT_DESK, User.Role.PROVIDER, User.Role.ADVISOR),
+        )
+
+
+class StepAdvancePermissionTests(GranularPermissionBase):
+
+    def setUp(self):
+        super().setUp()
+        self.plan = DiagnosticFlowService.generate_flow_plan(self.visit)
+        self.reg_step = self.plan.steps.get(
+            step_type=DiagnosticStep.StepType.REGISTRATION)
+        self.review_step = self.plan.steps.get(
+            step_type=DiagnosticStep.StepType.DOCTOR_REVIEW)
+
+    def advance(self, client, step, new_status='IN_PROGRESS'):
+        url = reverse('api:advance_step', args=[step.pk])
+        return client.post(url, {'status': new_status}, format='json')
+
+    def test_admin_can_advance_diagnostic_step(self):
+        response = self.advance(self.client_for(User.Role.ADMIN), self.reg_step)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_admin_can_advance_provider_step(self):
+        response = self.advance(self.client_for(User.Role.ADMIN), self.review_step)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_provider_allowed_for_provider_step(self):
+        response = self.advance(self.client_for(User.Role.PROVIDER), self.review_step)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_provider_denied_for_diagnostic_step(self):
+        response = self.advance(self.client_for(User.Role.PROVIDER), self.reg_step)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_diagnostic_staff_allowed_for_diagnostic_step(self):
+        response = self.advance(
+            self.client_for(User.Role.DIAGNOSTIC_STAFF), self.reg_step)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_diagnostic_staff_denied_for_provider_step(self):
+        response = self.advance(
+            self.client_for(User.Role.DIAGNOSTIC_STAFF), self.review_step)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_front_desk_denied(self):
+        response = self.advance(self.client_for(User.Role.FRONT_DESK), self.reg_step)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_triage_nurse_denied(self):
+        response = self.advance(self.client_for(User.Role.TRIAGE_NURSE), self.reg_step)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_legacy_advisor_denied(self):
+        response = self.advance(self.client_for(User.Role.ADVISOR), self.review_step)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_anonymous_denied(self):
+        response = self.advance(APIClient(), self.reg_step)
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+    def test_provider_denied_when_step_assigned_to_other_provider(self):
+        dept = make_department(code='OWND', name='Owner Dept')
+        owning_user = make_provider_user('owning_provider_a')
+        owning_provider = Provider.objects.create(user=owning_user, department=dept)
+        visit = make_intake_visit(
+            self.patient, 'Emergency severe bleeding case', visit_code='CFV-000300',
+            service_lane=self.lanes[ServiceLane.Code.EMERGENCY_ATTENTION],
+            department=dept, assigned_provider=owning_provider,
+        )
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        emergency_step = plan.steps.get(
+            step_type=DiagnosticStep.StepType.EMERGENCY_DESK)
+        # A different provider user is denied by the ownership rule.
+        response = self.advance(self.client_for(User.Role.PROVIDER), emergency_step)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_provider_allowed_when_step_assigned_to_self(self):
+        dept = make_department(code='SELFD', name='Self Dept')
+        owning_user = make_provider_user('owning_provider_b')
+        owning_provider = Provider.objects.create(user=owning_user, department=dept)
+        visit = make_intake_visit(
+            self.patient, 'Emergency severe bleeding case', visit_code='CFV-000301',
+            service_lane=self.lanes[ServiceLane.Code.EMERGENCY_ATTENTION],
+            department=dept, assigned_provider=owning_provider,
+        )
+        plan = DiagnosticFlowService.generate_flow_plan(visit)
+        emergency_step = plan.steps.get(
+            step_type=DiagnosticStep.StepType.EMERGENCY_DESK)
+        client = APIClient()
+        client.force_authenticate(owning_user)
+        response = self.advance(client, emergency_step)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+
+class OverrideCreatePermissionTests(GranularPermissionBase):
+
+    def setUp(self):
+        super().setUp()
+        self.plan = DiagnosticFlowService.generate_flow_plan(self.visit)
+        self.reg_step = self.plan.steps.get(
+            step_type=DiagnosticStep.StepType.REGISTRATION)
+        self.review_step = self.plan.steps.get(
+            step_type=DiagnosticStep.StepType.DOCTOR_REVIEW)
+        self.other_lane = self.lanes[ServiceLane.Code.FOLLOW_UP_VISIT]
+        self.url = reverse('api:visit_overrides', args=[self.visit.pk])
+
+    def payload(self, override_type, staff_decision=None):
+        decisions = {
+            StaffOverride.OverrideType.LANE_CLASSIFICATION:
+                {'service_lane_id': self.other_lane.pk},
+            StaffOverride.OverrideType.PRIORITY_SCORE: {'priority_score': 55},
+            StaffOverride.OverrideType.WAIT_TIME_ESTIMATE:
+                {'queue_wait_minutes': 5, 'service_minutes': 10, 'total_minutes': 15},
+            StaffOverride.OverrideType.FLOW_PLAN: {'regenerate': False},
+            StaffOverride.OverrideType.ROUTING: {'department_id': self.dept.pk},
+        }
+        return {
+            'override_type': override_type,
+            'decision_type': 'OVERRIDE_RECOMMENDATION',
+            'system_recommendation': {'source': 'system'},
+            'staff_decision': (staff_decision if staff_decision is not None
+                               else decisions[override_type]),
+            'reason': 'Operational review by staff.',
+            'apply_decision': False,
+        }
+
+    def step_payload(self, step):
+        return self.payload(
+            StaffOverride.OverrideType.STEP_STATUS,
+            staff_decision={'step_id': step.pk, 'status': 'IN_PROGRESS'},
+        )
+
+    def test_non_step_override_type_role_matrix(self):
+        OT = StaffOverride.OverrideType
+        matrix = {
+            OT.LANE_CLASSIFICATION: {User.Role.ADMIN, User.Role.TRIAGE_NURSE},
+            OT.PRIORITY_SCORE: {User.Role.ADMIN, User.Role.TRIAGE_NURSE},
+            OT.WAIT_TIME_ESTIMATE: {User.Role.ADMIN, User.Role.FRONT_DESK,
+                                    User.Role.TRIAGE_NURSE, User.Role.DIAGNOSTIC_STAFF},
+            OT.FLOW_PLAN: {User.Role.ADMIN, User.Role.TRIAGE_NURSE,
+                           User.Role.PROVIDER, User.Role.DIAGNOSTIC_STAFF},
+            OT.ROUTING: {User.Role.ADMIN, User.Role.TRIAGE_NURSE},
+        }
+        clinic_roles = (User.Role.ADMIN, User.Role.FRONT_DESK,
+                        User.Role.TRIAGE_NURSE, User.Role.PROVIDER,
+                        User.Role.DIAGNOSTIC_STAFF)
+        for override_type, allowed in matrix.items():
+            for role in clinic_roles:
+                with self.subTest(override_type=override_type, role=role):
+                    response = self.client_for(role).post(
+                        self.url, self.payload(override_type), format='json')
+                    if role in allowed:
+                        self.assertNotEqual(response.status_code,
+                                            status.HTTP_403_FORBIDDEN)
+                        self.assertLess(response.status_code, 300)
+                    else:
+                        self.assertEqual(response.status_code,
+                                         status.HTTP_403_FORBIDDEN)
+            with self.subTest(override_type=override_type, actor='legacy'):
+                self.assertEqual(
+                    self.client_for(User.Role.ADVISOR).post(
+                        self.url, self.payload(override_type), format='json'
+                    ).status_code, status.HTTP_403_FORBIDDEN)
+            with self.subTest(override_type=override_type, actor='anonymous'):
+                self.assertIn(
+                    APIClient().post(
+                        self.url, self.payload(override_type), format='json'
+                    ).status_code,
+                    (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+    def test_step_status_coarse_role_gate(self):
+        payload = self.step_payload(self.reg_step)
+        for role in (User.Role.FRONT_DESK, User.Role.TRIAGE_NURSE):
+            with self.subTest(role=role):
+                self.assertEqual(
+                    self.client_for(role).post(
+                        self.url, payload, format='json').status_code,
+                    status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            self.client_for(User.Role.ADVISOR).post(
+                self.url, payload, format='json').status_code,
+            status.HTTP_403_FORBIDDEN)
+        self.assertIn(
+            APIClient().post(self.url, payload, format='json').status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+    def test_provider_can_override_provider_step(self):
+        response = self.client_for(User.Role.PROVIDER).post(
+            self.url, self.step_payload(self.review_step), format='json')
+        self.assertNotEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertLess(response.status_code, 300)
+
+    def test_provider_cannot_override_diagnostic_step(self):
+        response = self.client_for(User.Role.PROVIDER).post(
+            self.url, self.step_payload(self.reg_step), format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_diagnostic_staff_can_override_diagnostic_step(self):
+        response = self.client_for(User.Role.DIAGNOSTIC_STAFF).post(
+            self.url, self.step_payload(self.reg_step), format='json')
+        self.assertNotEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertLess(response.status_code, 300)
+
+    def test_diagnostic_staff_cannot_override_provider_step(self):
+        response = self.client_for(User.Role.DIAGNOSTIC_STAFF).post(
+            self.url, self.step_payload(self.review_step), format='json')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_override_any_step(self):
+        for step in (self.reg_step, self.review_step):
+            response = self.client_for(User.Role.ADMIN).post(
+                self.url, self.step_payload(step), format='json')
+            self.assertNotEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+            self.assertLess(response.status_code, 300)
+
+
+class OverrideHistoryPermissionTests(GranularPermissionBase):
+
+    def test_matrix(self):
+        url = reverse('api:visit_overrides', args=[self.visit.pk])
+        self.assert_role_access(
+            lambda c: c.get(url),
+            allowed=(User.Role.ADMIN, User.Role.FRONT_DESK, User.Role.TRIAGE_NURSE,
+                     User.Role.PROVIDER, User.Role.DIAGNOSTIC_STAFF),
+            denied=(User.Role.ADVISOR, User.Role.STUDENT),
         )
 
 
