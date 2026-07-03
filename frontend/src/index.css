@@ -1,0 +1,67 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/fraunces';
+@import 'tailwindcss';
+
+/* CareFlow AI — warm boutique clinic design tokens. */
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: 'Fraunces Variable', ui-serif, Georgia, serif;
+
+  --color-parchment: #f6f1e8;
+  --color-surface: #fbf8f2;
+  --color-elevated: #ffffff;
+  --color-sand: #ede6d8;
+  --color-border: #e3daca;
+  --color-border-strong: #d3c7b2;
+
+  --color-ink: #2c2723;
+  --color-ink-muted: #6e6558;
+  --color-ink-faint: #9a8f7f;
+
+  --color-terracotta: #be5e43;
+  --color-terracotta-tint: #f4e0d8;
+  --color-terracotta-hover: #a64e36;
+
+  --color-sage: #6f7d5e;
+  --color-sage-deep: #55624a;
+  --color-sage-tint: #e4e8dc;
+
+  --color-brass: #a98c4b;
+  --color-brass-tint: #f0e7d2;
+
+  --color-amber: #b98a3a;
+  --color-amber-tint: #f3e7cf;
+
+  --color-clay: #a34632;
+  --color-clay-tint: #f2dcd5;
+
+  --shadow-card:
+    0 1px 2px rgb(44 39 35 / 0.05), 0 10px 30px -12px rgb(44 39 35 / 0.15);
+  --shadow-modal:
+    0 2px 4px rgb(44 39 35 / 0.08), 0 24px 60px -12px rgb(44 39 35 / 0.3);
+
+  --radius-card: 0.875rem;
+}
+
+@layer base {
+  html {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-parchment font-sans text-ink antialiased;
+    min-height: 100%;
+  }
+
+  h1,
+  h2,
+  h3 {
+    @apply font-serif;
+  }
+}
+
+@layer utilities {
+  .stat-number {
+    font-variant-numeric: tabular-nums;
+  }
+}
