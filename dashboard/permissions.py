@@ -7,8 +7,8 @@ class CanViewDashboardStats(ClinicRolePermission):
     """Allow management/operations roles to read the clinic dashboard.
 
     Providers and diagnostic staff use the queue and step endpoints but do not
-    see the global operations dashboard in this phase. Legacy roles and
-    anonymous users are denied.
+    see the global operations dashboard in this phase. Anonymous users and
+    non-management roles are denied.
     """
 
     message = 'Your role may not view dashboard statistics.'

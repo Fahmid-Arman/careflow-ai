@@ -8,7 +8,7 @@ Role = User.Role
 StepType = DiagnosticStep.StepType
 OverrideType = StaffOverride.OverrideType
 
-# Every clinic staff role. Legacy roles are intentionally excluded.
+# Every clinic staff role.
 CLINIC_ROLES = frozenset({
     Role.ADMIN,
     Role.FRONT_DESK,
@@ -106,8 +106,9 @@ def resolve_override_step(validated_data):
 class ClinicRolePermission(BasePermission):
     """Base permission: allow authenticated users whose role is allowed.
 
-    Subclasses set ``allowed_roles``. Anonymous users and legacy roles are
-    denied. Object-level rules are added by overriding has_object_permission.
+    Subclasses set ``allowed_roles``. Anonymous users and roles outside the
+    set are denied. Object-level rules are added by overriding
+    has_object_permission.
     """
 
     message = 'Your role may not perform this action.'

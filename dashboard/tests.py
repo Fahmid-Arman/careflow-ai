@@ -42,9 +42,9 @@ class HomeViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'dashboard/home.html')
 
-    def test_legacy_student_user_gets_landing_page_without_loop(self):
+    def test_provider_user_gets_landing_page(self):
         self.client.force_login(
-            self.make_user('home_student', User.Role.STUDENT))
+            self.make_user('home_provider', User.Role.PROVIDER))
         response = self.client.get(reverse('home'))
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'dashboard/home.html')
@@ -366,16 +366,6 @@ class DashboardStatsAPITests(TestCase):
             self.as_role(User.Role.DIAGNOSTIC_STAFF).get(self.url).status_code,
             status.HTTP_403_FORBIDDEN)
 
-    def test_legacy_advisor_denied(self):
-        self.assertEqual(
-            self.as_role(User.Role.ADVISOR).get(self.url).status_code,
-            status.HTTP_403_FORBIDDEN)
-
-    def test_student_denied(self):
-        self.assertEqual(
-            self.as_role(User.Role.STUDENT).get(self.url).status_code,
-            status.HTTP_403_FORBIDDEN)
-
     def test_anonymous_denied(self):
         self.assertIn(
             self.client.get(self.url).status_code,
@@ -668,14 +658,14 @@ class ClinicDemoDataResetTests(TestCase):
         self.assertEqual(Department.objects.count(), dept_count_before)
         self.assertEqual(ServiceLane.objects.count(), lane_count_before)
 
-    def test_reset_does_not_touch_legacy_data(self):
-        legacy_user = User.objects.create_user(
-            username='legacy_untouched', password='pass123',
-            role=User.Role.STUDENT,
+    def test_reset_does_not_touch_other_users(self):
+        other_user = User.objects.create_user(
+            username='other_staff_untouched', password='pass123',
+            role=User.Role.FRONT_DESK,
         )
         ClinicDemoDataService.seed()
         ClinicDemoDataService.seed(reset=True)
-        self.assertTrue(User.objects.filter(pk=legacy_user.pk).exists())
+        self.assertTrue(User.objects.filter(pk=other_user.pk).exists())
 
 
 class SeedClinicDemoDataCommandTests(TestCase):

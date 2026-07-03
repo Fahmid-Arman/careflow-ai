@@ -20,7 +20,7 @@ def make_user(username, role, password='pass123'):
 class AuditLogModelTests(TestCase):
 
     def setUp(self):
-        self.actor = make_user('al_actor', User.Role.SUPPORT_OFFICER)
+        self.actor = make_user('al_actor', User.Role.FRONT_DESK)
 
     def test_log_action_creates_audit_log_with_actor_and_target(self):
         """log_action() with a target stores model name and pk."""
@@ -94,13 +94,13 @@ class AuditLogModelTests(TestCase):
 class AuditLogViewTests(TestCase):
 
     def setUp(self):
-        self.client   = Client()
-        self.admin    = make_user('av_admin',    User.Role.ADMIN)
-        self.student  = make_user('av_student',  User.Role.STUDENT)
-        self.officer  = make_user('av_officer',  User.Role.SUPPORT_OFFICER)
-        self.advisor  = make_user('av_advisor',  User.Role.ADVISOR)
-        self.reviewer = make_user('av_reviewer', User.Role.REVIEWER)
-        self.log      = log_action(actor=self.admin, action='TEST', description='Test log.')
+        self.client     = Client()
+        self.admin      = make_user('av_admin',      User.Role.ADMIN)
+        self.front_desk = make_user('av_front_desk', User.Role.FRONT_DESK)
+        self.nurse      = make_user('av_nurse',      User.Role.TRIAGE_NURSE)
+        self.provider   = make_user('av_provider',   User.Role.PROVIDER)
+        self.diagnostic = make_user('av_diagnostic', User.Role.DIAGNOSTIC_STAFF)
+        self.log        = log_action(actor=self.admin, action='TEST', description='Test log.')
         self.list_url   = reverse('audit:audit_log_list')
         self.detail_url = reverse('audit:audit_log_detail', args=[self.log.pk])
 
@@ -116,23 +116,23 @@ class AuditLogViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'audit/audit_log_detail.html')
 
-    def test_student_cannot_access_audit_logs(self):
-        self.client.force_login(self.student)
+    def test_front_desk_cannot_access_audit_logs(self):
+        self.client.force_login(self.front_desk)
         response = self.client.get(self.list_url)
         self.assertEqual(response.status_code, 302)
 
-    def test_support_officer_cannot_access_audit_logs(self):
-        self.client.force_login(self.officer)
+    def test_triage_nurse_cannot_access_audit_logs(self):
+        self.client.force_login(self.nurse)
         response = self.client.get(self.list_url)
         self.assertEqual(response.status_code, 302)
 
-    def test_advisor_cannot_access_audit_logs(self):
-        self.client.force_login(self.advisor)
+    def test_provider_cannot_access_audit_logs(self):
+        self.client.force_login(self.provider)
         response = self.client.get(self.list_url)
         self.assertEqual(response.status_code, 302)
 
-    def test_reviewer_cannot_access_audit_logs(self):
-        self.client.force_login(self.reviewer)
+    def test_diagnostic_staff_cannot_access_audit_logs(self):
+        self.client.force_login(self.diagnostic)
         response = self.client.get(self.list_url)
         self.assertEqual(response.status_code, 302)
 

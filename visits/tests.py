@@ -629,20 +629,21 @@ class ClassifyVisitAPITests(TestCase):
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
         )
 
-    def test_student_user_is_denied(self):
-        student = User.objects.create_user(
-            username='cls_student', password='pass123', role=User.Role.STUDENT,
+    def test_provider_user_is_denied(self):
+        provider = User.objects.create_user(
+            username='cls_provider', password='pass123',
+            role=User.Role.PROVIDER,
         )
-        self.client.force_authenticate(user=student)
+        self.client.force_authenticate(user=provider)
         response = self.client.post(self.url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_legacy_staff_role_is_denied(self):
-        advisor = User.objects.create_user(
-            username='cls_legacy_advisor', password='pass123',
-            role=User.Role.ADVISOR,
+    def test_diagnostic_staff_user_is_denied(self):
+        diagnostic = User.objects.create_user(
+            username='cls_diagnostic', password='pass123',
+            role=User.Role.DIAGNOSTIC_STAFF,
         )
-        self.client.force_authenticate(user=advisor)
+        self.client.force_authenticate(user=diagnostic)
         response = self.client.post(self.url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
@@ -1199,11 +1200,6 @@ class QueueAPITests(TestCase):
             response.status_code,
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
         )
-
-    def test_student_denied(self):
-        self.staff_login('queue_student', role=User.Role.STUDENT)
-        response = self.client.get(self.url)
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_staff_role_allowed(self):
         self.staff_login()
@@ -1789,12 +1785,12 @@ class FlowPlanAPITests(TestCase):
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
         )
 
-    def test_student_denied(self):
-        student = User.objects.create_user(
-            username='flow_student', password='pass123',
-            role=User.Role.STUDENT,
+    def test_front_desk_denied(self):
+        front_desk = User.objects.create_user(
+            username='flow_front_desk', password='pass123',
+            role=User.Role.FRONT_DESK,
         )
-        self.client.force_authenticate(user=student)
+        self.client.force_authenticate(user=front_desk)
         response = self.client.post(self.url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
@@ -1872,12 +1868,12 @@ class AdvanceStepAPITests(TestCase):
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
         )
 
-    def test_student_denied(self):
-        student = User.objects.create_user(
-            username='step_student', password='pass123',
-            role=User.Role.STUDENT,
+    def test_triage_nurse_denied(self):
+        nurse = User.objects.create_user(
+            username='step_triage_nurse', password='pass123',
+            role=User.Role.TRIAGE_NURSE,
         )
-        self.client.force_authenticate(user=student)
+        self.client.force_authenticate(user=nurse)
         response = self.client.post(self.url, {'status': 'IN_PROGRESS'},
                                     format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -2334,9 +2330,9 @@ class StaffOverrideAPITests(TestCase):
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
         )
 
-    def test_student_post_denied(self):
-        student = make_staff('override_student', role=User.Role.STUDENT)
-        self.client.force_authenticate(user=student)
+    def test_provider_post_denied_for_lane_override(self):
+        provider = make_staff('override_provider', role=User.Role.PROVIDER)
+        self.client.force_authenticate(user=provider)
         response = self.client.post(self.url, self.lane_payload(),
                                     format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -2497,8 +2493,7 @@ class ClassifyPermissionTests(GranularPermissionBase):
         self.assert_role_access(
             lambda c: c.post(url, {}, format='json'),
             allowed=(User.Role.ADMIN, User.Role.FRONT_DESK, User.Role.TRIAGE_NURSE),
-            denied=(User.Role.PROVIDER, User.Role.DIAGNOSTIC_STAFF,
-                    User.Role.ADVISOR, User.Role.STUDENT),
+            denied=(User.Role.PROVIDER, User.Role.DIAGNOSTIC_STAFF),
         )
 
 
@@ -2510,7 +2505,7 @@ class QueuePermissionTests(GranularPermissionBase):
             lambda c: c.get(url),
             allowed=(User.Role.ADMIN, User.Role.FRONT_DESK, User.Role.TRIAGE_NURSE,
                      User.Role.PROVIDER, User.Role.DIAGNOSTIC_STAFF),
-            denied=(User.Role.ADVISOR, User.Role.STUDENT),
+            denied=(),
         )
 
 
@@ -2522,7 +2517,7 @@ class RecalculatePriorityPermissionTests(GranularPermissionBase):
             lambda c: c.post(url, {}, format='json'),
             allowed=(User.Role.ADMIN, User.Role.TRIAGE_NURSE),
             denied=(User.Role.FRONT_DESK, User.Role.PROVIDER,
-                    User.Role.DIAGNOSTIC_STAFF, User.Role.ADVISOR),
+                    User.Role.DIAGNOSTIC_STAFF),
         )
 
 
@@ -2534,7 +2529,7 @@ class WaitEstimatePermissionTests(GranularPermissionBase):
             lambda c: c.post(url, {}, format='json'),
             allowed=(User.Role.ADMIN, User.Role.FRONT_DESK,
                      User.Role.TRIAGE_NURSE, User.Role.DIAGNOSTIC_STAFF),
-            denied=(User.Role.PROVIDER, User.Role.ADVISOR),
+            denied=(User.Role.PROVIDER,),
         )
 
 
@@ -2546,7 +2541,7 @@ class FlowPlanPermissionTests(GranularPermissionBase):
             lambda c: c.post(url, {}, format='json'),
             allowed=(User.Role.ADMIN, User.Role.TRIAGE_NURSE,
                      User.Role.DIAGNOSTIC_STAFF),
-            denied=(User.Role.FRONT_DESK, User.Role.PROVIDER, User.Role.ADVISOR),
+            denied=(User.Role.FRONT_DESK, User.Role.PROVIDER),
         )
 
 
@@ -2596,10 +2591,6 @@ class StepAdvancePermissionTests(GranularPermissionBase):
 
     def test_triage_nurse_denied(self):
         response = self.advance(self.client_for(User.Role.TRIAGE_NURSE), self.reg_step)
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-
-    def test_legacy_advisor_denied(self):
-        response = self.advance(self.client_for(User.Role.ADVISOR), self.review_step)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_anonymous_denied(self):
@@ -2707,11 +2698,6 @@ class OverrideCreatePermissionTests(GranularPermissionBase):
                     else:
                         self.assertEqual(response.status_code,
                                          status.HTTP_403_FORBIDDEN)
-            with self.subTest(override_type=override_type, actor='legacy'):
-                self.assertEqual(
-                    self.client_for(User.Role.ADVISOR).post(
-                        self.url, self.payload(override_type), format='json'
-                    ).status_code, status.HTTP_403_FORBIDDEN)
             with self.subTest(override_type=override_type, actor='anonymous'):
                 self.assertIn(
                     APIClient().post(
@@ -2727,10 +2713,6 @@ class OverrideCreatePermissionTests(GranularPermissionBase):
                     self.client_for(role).post(
                         self.url, payload, format='json').status_code,
                     status.HTTP_403_FORBIDDEN)
-        self.assertEqual(
-            self.client_for(User.Role.ADVISOR).post(
-                self.url, payload, format='json').status_code,
-            status.HTTP_403_FORBIDDEN)
         self.assertIn(
             APIClient().post(self.url, payload, format='json').status_code,
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
@@ -2773,7 +2755,7 @@ class OverrideHistoryPermissionTests(GranularPermissionBase):
             lambda c: c.get(url),
             allowed=(User.Role.ADMIN, User.Role.FRONT_DESK, User.Role.TRIAGE_NURSE,
                      User.Role.PROVIDER, User.Role.DIAGNOSTIC_STAFF),
-            denied=(User.Role.ADVISOR, User.Role.STUDENT),
+            denied=(),
         )
 
 

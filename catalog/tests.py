@@ -168,15 +168,15 @@ class ProviderModelTests(TestCase):
         self.assertEqual(provider.average_consultation_minutes, 10)
         self.assertEqual(provider.max_daily_visits, 30)
 
-    def test_rejects_non_provider_user(self):
-        student = make_user('prov_student', role=User.Role.STUDENT)
-        provider = Provider(user=student, department=self.dept)
+    def test_rejects_front_desk_user(self):
+        front_desk = make_user('prov_front_desk', role=User.Role.FRONT_DESK)
+        provider = Provider(user=front_desk, department=self.dept)
         with self.assertRaises(ValidationError):
             provider.full_clean()
 
-    def test_rejects_legacy_advisor_user(self):
-        advisor = make_user('prov_legacy_advisor', role=User.Role.ADVISOR)
-        provider = Provider(user=advisor, department=self.dept)
+    def test_rejects_triage_nurse_user(self):
+        nurse = make_user('prov_triage_nurse', role=User.Role.TRIAGE_NURSE)
+        provider = Provider(user=nurse, department=self.dept)
         with self.assertRaises(ValidationError):
             provider.full_clean()
 
