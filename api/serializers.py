@@ -12,3 +12,12 @@ class CurrentUserSerializer(serializers.ModelSerializer):
         model = User
         fields = ['id', 'username', 'role', 'role_display']
         read_only_fields = fields
+
+
+class LoginSerializer(serializers.Serializer):
+    """Validate the request body of the session-login endpoint."""
+
+    username = serializers.CharField()
+    password = serializers.CharField(
+        trim_whitespace=False, style={'input_type': 'password'},
+    )

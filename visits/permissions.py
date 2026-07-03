@@ -133,6 +133,22 @@ class CanClassifyVisit(ClinicRolePermission):
     allowed_roles = frozenset({Role.ADMIN, Role.FRONT_DESK, Role.TRIAGE_NURSE})
 
 
+class CanRegisterVisit(ClinicRolePermission):
+    """Front-desk and admin staff may create patient visits."""
+
+    message = 'Your role may not register visits.'
+    allowed_roles = frozenset({Role.ADMIN, Role.FRONT_DESK})
+
+
+class CanMarkVisitWaiting(ClinicRolePermission):
+    """Intake and triage staff may move a visit into the waiting queue."""
+
+    message = 'Your role may not queue visits.'
+    allowed_roles = frozenset({
+        Role.ADMIN, Role.FRONT_DESK, Role.TRIAGE_NURSE,
+    })
+
+
 class CanRecalculatePriority(ClinicRolePermission):
     allowed_roles = frozenset({Role.ADMIN, Role.TRIAGE_NURSE})
 

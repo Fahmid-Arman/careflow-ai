@@ -1,7 +1,7 @@
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.shortcuts import get_object_or_404
 
-from rest_framework import status
+from rest_framework import generics, status
 from rest_framework.exceptions import (
     PermissionDenied,
     ValidationError as DRFValidationError,
@@ -21,7 +21,9 @@ from .permissions import (
     CanCreateStaffOverride,
     CanEstimateWaitTime,
     CanGenerateFlowPlan,
+    CanMarkVisitWaiting,
     CanRecalculatePriority,
+    CanRegisterVisit,
     IsClinicStaff,
     resolve_override_step,
     role_may_act_on_step_type,
@@ -32,16 +34,21 @@ from .serializers import (
     DepartmentSummarySerializer,
     DiagnosticStepSerializer,
     FlowPlanRequestSerializer,
+    MarkWaitingRequestSerializer,
     OrderedQueueItemSerializer,
+    QueueEntrySummarySerializer,
     StaffOverrideCreateSerializer,
     StaffOverrideSerializer,
+    VisitCreateSerializer,
+    VisitDetailSerializer,
     VisitFlowPlanSerializer,
+    VisitListSerializer,
     WaitEstimateRequestSerializer,
     WaitTimeEstimateSerializer,
 )
 from .services import (
     ClassificationService, DiagnosticFlowService, OverrideService,
-    PriorityQueueService, WaitTimeService,
+    PriorityQueueService, VisitService, WaitTimeService,
 )
 
 
@@ -275,3 +282,132 @@ class StaffOverrideView(APIView):
         )
         serializer = StaffOverrideSerializer(overrides, many=True)
         return Response({'count': overrides.count(), 'results': serializer.data})
+
+
+class VisitListCreateView(generics.ListAPIView):
+    """List patient visits (with filters) and register new ones."""
+
+    serializer_class = VisitListSerializer
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [IsAuthenticated(), CanRegisterVisit()]
+        return [IsAuthenticated(), IsClinicStaff()]
+
+    def get_queryset(self):
+        queryset = PatientVisit.objects.select_related(
+            'patient', 'service_lane', 'department',
+        )  # model ordering: newest arrival first
+
+        params = self.request.query_params
+        visit_status = params.get('status')
+        if visit_status:
+            valid_statuses = {value for value, _ in PatientVisit.Status.choices}
+            if visit_status not in valid_statuses:
+                raise DRFValidationError(
+                    {'status': f"Invalid status '{visit_status}'."}
+                )
+            queryset = queryset.filter(status=visit_status)
+
+        department = OrderedQueueView._resolve(
+            Department, params.get('department'))
+        if department is not None:
+            queryset = queryset.filter(department=department)
+        service_lane = OrderedQueueView._resolve(
+            ServiceLane, params.get('service_lane'))
+        if service_lane is not None:
+            queryset = queryset.filter(service_lane=service_lane)
+
+        patient_id = params.get('patient')
+        if patient_id:
+            queryset = queryset.filter(patient_id=patient_id)
+
+        return queryset
+
+    def post(self, request):
+        serializer = VisitCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            visit = VisitService.create_visit(
+                created_by=request.user, **serializer.validated_data,
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(getattr(exc, 'message_dict', exc.messages))
+        return Response(
+            VisitDetailSerializer(visit).data, status=status.HTTP_201_CREATED,
+        )
+
+
+class VisitDetailView(generics.RetrieveAPIView):
+    """Aggregate visit detail: intake fields plus all workflow state."""
+
+    permission_classes = [IsAuthenticated, IsClinicStaff]
+    serializer_class = VisitDetailSerializer
+    queryset = PatientVisit.objects.select_related(
+        'patient', 'service_lane', 'department', 'assigned_provider',
+    ).prefetch_related('staff_overrides__staff')
+
+
+class MarkVisitWaitingView(APIView):
+    """Move a visit into WAITING and create its queue entry."""
+
+    permission_classes = [IsAuthenticated, CanMarkVisitWaiting]
+
+    def post(self, request, visit_id):
+        visit = get_object_or_404(PatientVisit, pk=visit_id)
+        request_serializer = MarkWaitingRequestSerializer(data=request.data)
+        request_serializer.is_valid(raise_exception=True)
+        params = request_serializer.validated_data
+
+        try:
+            visit, entry = VisitService.mark_visit_waiting(
+                visit=visit,
+                department=params.get('department'),
+                service_lane=params.get('service_lane'),
+                assigned_provider=params.get('assigned_provider'),
+            )
+        except DjangoValidationError as exc:
+            raise DRFValidationError(getattr(exc, 'message_dict', exc.messages))
+
+        return Response({
+            'visit': VisitDetailSerializer(visit).data,
+            'queue_entry': QueueEntrySummarySerializer(entry).data,
+        })
+
+
+class DiagnosticStepListView(generics.ListAPIView):
+    """List flow-plan steps across visits for the flow board."""
+
+    permission_classes = [IsAuthenticated, IsClinicStaff]
+    serializer_class = DiagnosticStepSerializer
+
+    def get_queryset(self):
+        queryset = DiagnosticStep.objects.select_related(
+            'flow_plan__visit', 'department',
+        ).order_by('flow_plan', 'sequence')
+
+        params = self.request.query_params
+        step_status = params.get('status')
+        if step_status:
+            valid_statuses = {value for value, _ in DiagnosticStep.Status.choices}
+            if step_status not in valid_statuses:
+                raise DRFValidationError(
+                    {'status': f"Invalid status '{step_status}'."}
+                )
+            queryset = queryset.filter(status=step_status)
+
+        step_type = params.get('step_type')
+        if step_type:
+            valid_types = {value for value, _ in DiagnosticStep.StepType.choices}
+            if step_type not in valid_types:
+                raise DRFValidationError(
+                    {'step_type': f"Invalid step_type '{step_type}'."}
+                )
+            queryset = queryset.filter(step_type=step_type)
+
+        department = OrderedQueueView._resolve(
+            Department, params.get('department'))
+        if department is not None:
+            queryset = queryset.filter(department=department)
+
+        return queryset

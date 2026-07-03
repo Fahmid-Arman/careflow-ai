@@ -2760,6 +2760,323 @@ class OverrideHistoryPermissionTests(GranularPermissionBase):
 
 
 # ============================================================
+# Visit list / create / detail / mark-waiting / step-list API
+# ============================================================
+
+class VisitListAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.patient = make_patient()
+        self.other_patient = Patient.objects.create(
+            patient_code='CFP-000099', full_name='Other Patient', age=41,
+        )
+        self.lanes = make_all_lanes()
+        self.dept_a = make_department(code='DEPT_A', name='Alpha')
+        self.dept_b = make_department(code='DEPT_B', name='Bravo')
+        self.visit_a = make_intake_visit(
+            self.patient, 'Operational intake note', visit_code='CFV-000001',
+            service_lane=self.lanes[ServiceLane.Code.GENERAL_CONSULTATION],
+            department=self.dept_a, status=PatientVisit.Status.WAITING,
+        )
+        self.visit_b = make_intake_visit(
+            self.other_patient, 'Severe bleeding reported',
+            visit_code='CFV-000002',
+            service_lane=self.lanes[ServiceLane.Code.EMERGENCY_ATTENTION],
+            department=self.dept_b,
+        )
+        self.url = reverse('api:visits')
+        self.staff = make_staff('visit_list_staff')
+        self.client.force_authenticate(user=self.staff)
+
+    def test_list_returns_paginated_rows(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 2)
+        row = response.data['results'][0]
+        for key in ('id', 'visit_code', 'patient', 'status', 'visit_type',
+                    'urgency_hint', 'risk_flag', 'priority_score',
+                    'service_lane', 'department', 'arrival_time'):
+            self.assertIn(key, row)
+        self.assertIn('patient_code', row['patient'])
+
+    def test_filter_by_status(self):
+        response = self.client.get(self.url, {'status': 'WAITING'})
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['visit_code'],
+                         'CFV-000001')
+
+    def test_invalid_status_returns_400(self):
+        response = self.client.get(self.url, {'status': 'NOT_A_STATUS'})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_filter_by_department_code(self):
+        response = self.client.get(self.url, {'department': 'DEPT_B'})
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['visit_code'],
+                         'CFV-000002')
+
+    def test_filter_by_service_lane_pk(self):
+        lane = self.lanes[ServiceLane.Code.EMERGENCY_ATTENTION]
+        response = self.client.get(self.url, {'service_lane': lane.pk})
+        self.assertEqual(response.data['count'], 1)
+
+    def test_filter_by_patient(self):
+        response = self.client.get(self.url, {'patient': self.patient.pk})
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['patient']['id'],
+                         self.patient.pk)
+
+    def test_anonymous_denied(self):
+        response = APIClient().get(self.url)
+        self.assertIn(response.status_code,
+                      (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+
+class VisitCreateAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.patient = make_patient()
+        self.dept = make_department()
+        self.lanes = make_all_lanes()
+        self.general = self.lanes[ServiceLane.Code.GENERAL_CONSULTATION]
+        self.general.default_department = self.dept
+        self.general.save()
+        self.url = reverse('api:visits')
+        self.front_desk = make_staff('visit_create_fd')
+
+    def payload(self, **overrides):
+        payload = {
+            'patient': self.patient.pk,
+            'visit_type': 'WALK_IN',
+            'chief_complaint_text': 'General consultation for routine concern',
+            'service_lane': self.general.pk,
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_front_desk_can_create_visit(self):
+        self.client.force_authenticate(user=self.front_desk)
+        response = self.client.post(self.url, self.payload(), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(response.data['visit_code'].startswith('CFV-'))
+        # Department resolved from the lane's default department.
+        self.assertEqual(response.data['department']['code'], self.dept.code)
+        # Aggregate keys present and empty on a fresh visit.
+        self.assertIsNone(response.data['classification'])
+        self.assertIsNone(response.data['queue_entry'])
+        self.assertEqual(response.data['overrides'], [])
+        visit = PatientVisit.objects.get(pk=response.data['id'])
+        self.assertEqual(visit.created_by, self.front_desk)
+
+    def test_admin_can_create_visit(self):
+        admin = make_staff('visit_create_admin', role=User.Role.ADMIN)
+        self.client.force_authenticate(user=admin)
+        response = self.client.post(self.url, self.payload(), format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_other_clinic_roles_cannot_create(self):
+        for index, role in enumerate((User.Role.TRIAGE_NURSE,
+                                      User.Role.PROVIDER,
+                                      User.Role.DIAGNOSTIC_STAFF)):
+            user = make_staff(f'visit_create_denied_{index}', role=role)
+            self.client.force_authenticate(user=user)
+            response = self.client.post(self.url, self.payload(),
+                                        format='json')
+            self.assertEqual(response.status_code,
+                             status.HTTP_403_FORBIDDEN,
+                             msg=f'{role} should not create visits.')
+
+    def test_anonymous_denied(self):
+        response = APIClient().post(self.url, self.payload(), format='json')
+        self.assertIn(response.status_code,
+                      (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+    def test_blank_complaint_returns_400(self):
+        self.client.force_authenticate(user=self.front_desk)
+        response = self.client.post(
+            self.url, self.payload(chief_complaint_text='   '), format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unknown_patient_returns_400(self):
+        self.client.force_authenticate(user=self.front_desk)
+        response = self.client.post(self.url, self.payload(patient=99999),
+                                    format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class VisitDetailAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.patient = make_patient()
+        self.lanes = make_all_lanes()
+        self.dept = make_department()
+        general = self.lanes[ServiceLane.Code.GENERAL_CONSULTATION]
+        general.default_department = self.dept
+        general.save()
+        self.staff = make_staff('visit_detail_staff')
+        self.client.force_authenticate(user=self.staff)
+
+    def test_bare_visit_returns_null_workflow_state(self):
+        visit = make_intake_visit(self.patient, 'Operational intake note')
+        response = self.client.get(reverse('api:visit_detail',
+                                           args=[visit.pk]))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(response.data['classification'])
+        self.assertIsNone(response.data['queue_entry'])
+        self.assertIsNone(response.data['wait_estimate'])
+        self.assertIsNone(response.data['flow_plan'])
+        self.assertEqual(response.data['overrides'], [])
+
+    def test_exercised_visit_returns_full_aggregate(self):
+        visit = make_intake_visit(
+            self.patient, 'General consultation for routine concern')
+        ClassificationService.classify_visit(visit)
+        visit.refresh_from_db()
+        VisitService.mark_visit_waiting(visit=visit)
+        WaitTimeService.estimate_wait_time(visit)
+        DiagnosticFlowService.generate_flow_plan(visit)
+        OverrideService.record_decision(
+            visit=visit, staff=self.staff,
+            override_type=StaffOverride.OverrideType.PRIORITY_SCORE,
+            decision_type=StaffOverride.DecisionType.OVERRIDE_RECOMMENDATION,
+            system_recommendation={'priority_score': visit.priority_score},
+            staff_decision={'priority_score': visit.priority_score + 10},
+            reason='Front-desk reported worsening condition.',
+        )
+
+        response = self.client.get(reverse('api:visit_detail',
+                                           args=[visit.pk]))
+        data = response.data
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(data['classification']['predicted_lane']['code'],
+                         ServiceLane.Code.GENERAL_CONSULTATION)
+        self.assertEqual(data['queue_entry']['state'], 'QUEUED')
+        self.assertIn('total_minutes', data['wait_estimate'])
+        self.assertEqual(len(data['flow_plan']['steps']), 2)
+        self.assertEqual(len(data['overrides']), 1)
+        self.assertIn('chief_complaint_text', data)
+
+    def test_unknown_visit_returns_404(self):
+        response = self.client.get(reverse('api:visit_detail', args=[99999]))
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class MarkWaitingAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.patient = make_patient()
+        self.dept = make_department()
+        self.visit = make_intake_visit(
+            self.patient, 'Operational intake note', department=self.dept,
+        )
+        self.url = reverse('api:mark_visit_waiting', args=[self.visit.pk])
+        self.nurse = make_staff('mark_waiting_nurse',
+                                role=User.Role.TRIAGE_NURSE)
+
+    def test_triage_nurse_can_mark_waiting(self):
+        self.client.force_authenticate(user=self.nurse)
+        response = self.client.post(self.url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['visit']['status'], 'WAITING')
+        self.assertEqual(response.data['queue_entry']['department']['code'],
+                         self.dept.code)
+        self.assertTrue(QueueEntry.objects.filter(
+            visit=self.visit, state=QueueEntry.State.QUEUED).exists())
+
+    def test_front_desk_allowed(self):
+        front_desk = make_staff('mark_waiting_fd')
+        self.client.force_authenticate(user=front_desk)
+        response = self.client.post(self.url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_duplicate_active_entry_returns_400(self):
+        self.client.force_authenticate(user=self.nurse)
+        self.client.post(self.url, {}, format='json')
+        response = self.client.post(self.url, {}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_missing_department_returns_400(self):
+        bare_visit = make_intake_visit(
+            self.patient, 'Operational intake note', visit_code='CFV-000050',
+        )
+        self.client.force_authenticate(user=self.nurse)
+        response = self.client.post(
+            reverse('api:mark_visit_waiting', args=[bare_visit.pk]),
+            {}, format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_provider_and_diagnostic_staff_denied(self):
+        for index, role in enumerate((User.Role.PROVIDER,
+                                      User.Role.DIAGNOSTIC_STAFF)):
+            user = make_staff(f'mark_waiting_denied_{index}', role=role)
+            self.client.force_authenticate(user=user)
+            response = self.client.post(self.url, {}, format='json')
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_anonymous_denied(self):
+        response = APIClient().post(self.url, {}, format='json')
+        self.assertIn(response.status_code,
+                      (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+
+class DiagnosticStepListAPITests(TestCase):
+
+    def setUp(self):
+        self.client = APIClient()
+        self.patient = make_patient()
+        self.lanes = make_all_lanes()
+        self.dept = make_department()
+        self.visit = make_intake_visit(
+            self.patient, 'Blood test and sample collection',
+            service_lane=self.lanes[ServiceLane.Code.DIAGNOSTIC_TEST],
+            department=self.dept,
+        )
+        self.plan = DiagnosticFlowService.generate_flow_plan(self.visit)
+        self.url = reverse('api:diagnostic_steps')
+        self.staff = make_staff('step_list_staff')
+        self.client.force_authenticate(user=self.staff)
+
+    def test_list_returns_ordered_steps(self):
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 5)
+        sequences = [row['sequence'] for row in response.data['results']]
+        self.assertEqual(sequences, sorted(sequences))
+        self.assertEqual(response.data['results'][0]['visit_code'],
+                         self.visit.visit_code)
+
+    def test_filter_by_status(self):
+        step = self.plan.steps.first()
+        DiagnosticFlowService.advance_step(
+            step, DiagnosticStep.Status.IN_PROGRESS)
+        response = self.client.get(self.url, {'status': 'IN_PROGRESS'})
+        self.assertEqual(response.data['count'], 1)
+        response = self.client.get(self.url, {'status': 'PENDING'})
+        self.assertEqual(response.data['count'], 4)
+
+    def test_invalid_status_returns_400(self):
+        response = self.client.get(self.url, {'status': 'NOT_A_STATUS'})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_filter_by_department_code(self):
+        # Only department-bound step types carry the visit department.
+        response = self.client.get(self.url, {'department': self.dept.code})
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(response.data['results'][0]['step_type'],
+                         'DOCTOR_REVIEW')
+
+    def test_anonymous_denied(self):
+        response = APIClient().get(self.url)
+        self.assertIn(response.status_code,
+                      (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+
+# ============================================================
 # Migration state
 # ============================================================
 

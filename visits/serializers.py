@@ -2,11 +2,12 @@ from django.contrib.auth import get_user_model
 
 from rest_framework import serializers
 
-from catalog.models import Department, ServiceLane
+from catalog.models import Department, Provider, ServiceLane
+from patients.models import Patient
 
 from .models import (
-    ClassificationResult, DiagnosticStep, QueueEntry, StaffOverride,
-    VisitFlowPlan, WaitTimeEstimate,
+    ClassificationResult, DiagnosticStep, PatientVisit, QueueEntry,
+    StaffOverride, VisitFlowPlan, WaitTimeEstimate,
 )
 
 User = get_user_model()
@@ -208,3 +209,134 @@ class StaffOverrideCreateSerializer(serializers.Serializer):
 
     def validate_staff_decision(self, value):
         return self._validate_snapshot(value, 'staff_decision')
+
+
+class PatientSummarySerializer(serializers.ModelSerializer):
+    """Compact patient representation embedded in visit responses."""
+
+    class Meta:
+        model = Patient
+        fields = ['id', 'patient_code', 'full_name']
+        read_only_fields = fields
+
+
+class ProviderSummarySerializer(serializers.ModelSerializer):
+    """Compact provider representation embedded in visit responses."""
+
+    class Meta:
+        model = Provider
+        fields = ['id', 'display_name', 'specialization_label']
+        read_only_fields = fields
+
+
+class QueueEntrySummarySerializer(serializers.ModelSerializer):
+    """Compact queue-entry representation for the visit detail response."""
+
+    department = DepartmentSummarySerializer(read_only=True)
+
+    class Meta:
+        model = QueueEntry
+        fields = ['id', 'department', 'state', 'priority_score', 'enqueued_at']
+        read_only_fields = fields
+
+
+class VisitListSerializer(serializers.ModelSerializer):
+    """Serialize a visit row for the visits list endpoint."""
+
+    patient = PatientSummarySerializer(read_only=True)
+    service_lane = ServiceLaneSummarySerializer(read_only=True)
+    department = DepartmentSummarySerializer(read_only=True)
+
+    class Meta:
+        model = PatientVisit
+        fields = [
+            'id', 'visit_code', 'patient', 'status', 'visit_type',
+            'urgency_hint', 'risk_flag', 'priority_score', 'service_lane',
+            'department', 'arrival_time',
+        ]
+        read_only_fields = fields
+
+
+class VisitDetailSerializer(VisitListSerializer):
+    """Aggregate visit detail: workflow state from every clinic service."""
+
+    assigned_provider = ProviderSummarySerializer(read_only=True)
+    classification = serializers.SerializerMethodField()
+    queue_entry = serializers.SerializerMethodField()
+    wait_estimate = serializers.SerializerMethodField()
+    flow_plan = serializers.SerializerMethodField()
+    overrides = StaffOverrideSerializer(
+        source='staff_overrides', many=True, read_only=True,
+    )
+
+    class Meta(VisitListSerializer.Meta):
+        fields = VisitListSerializer.Meta.fields + [
+            'chief_complaint_text', 'assigned_provider', 'started_at',
+            'completed_at', 'cancelled_at', 'created_at', 'classification',
+            'queue_entry', 'wait_estimate', 'flow_plan', 'overrides',
+        ]
+        read_only_fields = fields
+
+    def get_classification(self, visit):
+        result = visit.classification_results.filter(is_current=True).first()
+        return ClassificationResultSerializer(result).data if result else None
+
+    def get_queue_entry(self, visit):
+        entry = visit.queue_entries.filter(
+            state__in=QueueEntry.ACTIVE_STATES,
+        ).first()
+        return QueueEntrySummarySerializer(entry).data if entry else None
+
+    def get_wait_estimate(self, visit):
+        estimate = visit.wait_time_estimates.order_by('-created_at').first()
+        return WaitTimeEstimateSerializer(estimate).data if estimate else None
+
+    def get_flow_plan(self, visit):
+        plan = VisitFlowPlan.objects.filter(visit=visit).first()
+        return VisitFlowPlanSerializer(plan).data if plan else None
+
+
+class VisitCreateSerializer(serializers.Serializer):
+    """Validate the request body for creating a patient visit."""
+
+    patient = serializers.PrimaryKeyRelatedField(
+        queryset=Patient.objects.all(),
+    )
+    visit_type = serializers.ChoiceField(
+        choices=PatientVisit.VisitType.choices,
+    )
+    chief_complaint_text = serializers.CharField()
+    urgency_hint = serializers.ChoiceField(
+        choices=PatientVisit.UrgencyHint.choices, required=False,
+        default=PatientVisit.UrgencyHint.UNKNOWN,
+    )
+    risk_flag = serializers.BooleanField(required=False, default=False)
+    service_lane = serializers.PrimaryKeyRelatedField(
+        queryset=ServiceLane.objects.all(), required=False, allow_null=True,
+        default=None,
+    )
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=Department.objects.all(), required=False, allow_null=True,
+        default=None,
+    )
+    assigned_provider = serializers.PrimaryKeyRelatedField(
+        queryset=Provider.objects.all(), required=False, allow_null=True,
+        default=None,
+    )
+
+
+class MarkWaitingRequestSerializer(serializers.Serializer):
+    """Validate the request body of the mark-waiting endpoint."""
+
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=Department.objects.all(), required=False, allow_null=True,
+        default=None,
+    )
+    service_lane = serializers.PrimaryKeyRelatedField(
+        queryset=ServiceLane.objects.all(), required=False, allow_null=True,
+        default=None,
+    )
+    assigned_provider = serializers.PrimaryKeyRelatedField(
+        queryset=Provider.objects.all(), required=False, allow_null=True,
+        default=None,
+    )

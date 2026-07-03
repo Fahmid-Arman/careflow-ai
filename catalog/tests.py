@@ -224,3 +224,79 @@ class MigrationStateTests(TestCase):
             # Exit code 0 (or None) means no missing migrations.
             if exc.code not in (0, None):
                 self.fail('catalog has missing migrations:\n' + out.getvalue())
+
+
+# ============================================================
+# Catalog list API
+# ============================================================
+
+from django.urls import reverse
+
+from rest_framework import status
+from rest_framework.test import APIClient
+
+
+class CatalogApiTests(TestCase):
+    """Tests for the read-only catalog list endpoints."""
+
+    def setUp(self):
+        self.dept = make_department(code='GENERAL_MED', name='General Medicine',
+                                    parallel_capacity=2)
+        self.lane = make_service_lane(default_department=self.dept)
+        self.provider = Provider.objects.create(
+            user=make_user('cat_api_provider'), department=self.dept,
+            display_name='Dr. Catalog',
+        )
+        self.urls = {
+            'departments': reverse('api:departments'),
+            'service_lanes': reverse('api:service_lanes'),
+            'providers': reverse('api:providers'),
+        }
+
+    def as_role(self, role, suffix):
+        user = User.objects.create_user(
+            username=f'cat_api_{suffix}', password='pass123', role=role,
+        )
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def test_anonymous_denied_on_all_lists(self):
+        client = APIClient()
+        for url in self.urls.values():
+            self.assertIn(
+                client.get(url).status_code,
+                (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            )
+
+    def test_all_clinic_roles_allowed(self):
+        for index, role in enumerate(User.Role.values):
+            client = self.as_role(role, f'role_{index}')
+            for url in self.urls.values():
+                self.assertEqual(client.get(url).status_code,
+                                 status.HTTP_200_OK)
+
+    def test_departments_list_fields(self):
+        client = self.as_role(User.Role.FRONT_DESK, 'dept_reader')
+        response = client.get(self.urls['departments'])
+        self.assertEqual(response.data['count'], 1)
+        row = response.data['results'][0]
+        self.assertEqual(row['code'], 'GENERAL_MED')
+        self.assertEqual(row['parallel_capacity'], 2)
+        self.assertTrue(row['is_active'])
+
+    def test_service_lanes_include_default_department(self):
+        client = self.as_role(User.Role.TRIAGE_NURSE, 'lane_reader')
+        response = client.get(self.urls['service_lanes'])
+        row = response.data['results'][0]
+        self.assertEqual(row['code'], self.lane.code)
+        self.assertEqual(row['default_department']['code'], 'GENERAL_MED')
+        self.assertIn('requires_diagnostic_flow', row)
+
+    def test_providers_include_department_and_user(self):
+        client = self.as_role(User.Role.DIAGNOSTIC_STAFF, 'prov_reader')
+        response = client.get(self.urls['providers'])
+        row = response.data['results'][0]
+        self.assertEqual(row['display_name'], 'Dr. Catalog')
+        self.assertEqual(row['department']['code'], 'GENERAL_MED')
+        self.assertEqual(row['user']['username'], 'cat_api_provider')
