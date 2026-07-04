@@ -54,11 +54,18 @@ export interface CreateOverridePayload {
 }
 
 export async function getVisits(
-  params?: VisitListParams,
+  params: VisitListParams = {},
 ): Promise<PaginatedResponse<VisitListItem>> {
+  // Omit blank filters so the backend applies its defaults instead of empty params.
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      query[key] = String(value)
+    }
+  }
   const response = await apiClient.get<PaginatedResponse<VisitListItem>>(
     '/visits/',
-    { params },
+    { params: Object.keys(query).length > 0 ? query : undefined },
   )
   return response.data
 }

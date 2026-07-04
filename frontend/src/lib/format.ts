@@ -13,6 +13,18 @@ export function formatUpdatedAt(value: Date | string | number): string {
   return time === '—' ? 'Not yet loaded' : `Updated ${time}`
 }
 
+/** Local date and time, e.g. "Jul 4, 2:07 PM". */
+export function formatDateTime(value: Date | string | number): string {
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
 /** Whole-minute duration, e.g. "13 min". */
 export function formatMinutes(minutes: number): string {
   if (!Number.isFinite(minutes)) return '—'

@@ -1,55 +1,104 @@
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 
-import { Badge } from '../components/ui/Badge'
+import { normalizeApiError } from '../api/client'
+import { getVisit } from '../api/visits'
+import { useAuth } from '../auth/useAuth'
+import { AccessRestricted } from '../components/layout/AccessRestricted'
 import { Card } from '../components/ui/Card'
-import { EmptyState } from '../components/ui/EmptyState'
-
-const SECTIONS = [
-  {
-    title: 'Classification',
-    hint: 'Suggested service lane, confidence, and rule explanation.',
-  },
-  {
-    title: 'Priority',
-    hint: 'Score, tier, and the full calculation breakdown.',
-  },
-  {
-    title: 'Wait estimate',
-    hint: 'Queue wait, service time, and total expected minutes.',
-  },
-  {
-    title: 'Flow plan',
-    hint: 'Ordered clinic steps with role-gated advance actions.',
-  },
-  {
-    title: 'Staff decisions',
-    hint: 'Override history: system recommendation vs. staff decision.',
-  },
-]
+import { InlineError } from '../components/ui/InlineError'
+import { SkeletonBlock } from '../components/ui/SkeletonBlock'
+import { ClassificationPanel } from '../features/visits/ClassificationPanel'
+import { FlowPlanPanel } from '../features/visits/FlowPlanPanel'
+import { QueuePriorityPanel } from '../features/visits/QueuePriorityPanel'
+import { VisitHeaderCard } from '../features/visits/VisitHeaderCard'
+import { WaitEstimatePanel } from '../features/visits/WaitEstimatePanel'
+import { useVisitActions } from '../features/visits/useVisitActions'
 
 export function VisitDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const { user } = useAuth()
+  const visitId = Number(id)
+  const validId = Number.isInteger(visitId) && visitId > 0
+
+  const query = useQuery({
+    queryKey: ['visit', visitId],
+    queryFn: () => getVisit(visitId),
+    enabled: validId,
+  })
+  const actions = useVisitActions(visitId)
+
+  if (!validId) return <NotFoundCard />
+  if (query.isLoading) return <DetailSkeleton />
+
+  if (query.isError) {
+    const apiError = normalizeApiError(query.error)
+    if (apiError.status === 404) return <NotFoundCard />
+    if (apiError.status === 403) return <AccessRestricted />
+    return (
+      <Card>
+        <InlineError
+          message={apiError.message}
+          onRetry={() => void query.refetch()}
+        />
+      </Card>
+    )
+  }
+
+  const visit = query.data
+  if (!visit || !user) return null
+  const role = user.role
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <h1 className="font-serif text-2xl font-semibold text-ink">
-          Visit #{id}
-        </h1>
-        <Badge tone="neutral">Placeholder</Badge>
-      </div>
-      <p className="text-sm text-ink-muted">
-        The aggregate view of one visit: intake, classification, queue state,
-        wait estimate, flow plan, and every staff decision.
-      </p>
+      <Link
+        to="/visits"
+        className="inline-flex items-center gap-1 text-sm text-ink-muted transition-colors hover:text-ink"
+      >
+        ← Back to visits
+      </Link>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        {SECTIONS.map((section) => (
-          <Card key={section.title} title={section.title}>
-            <EmptyState title="Coming in the workflow phase" hint={section.hint} />
-          </Card>
-        ))}
+      <VisitHeaderCard visit={visit} />
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <ClassificationPanel visit={visit} actions={actions} role={role} />
+        <QueuePriorityPanel visit={visit} actions={actions} role={role} />
+        <WaitEstimatePanel visit={visit} actions={actions} role={role} />
+        <FlowPlanPanel visit={visit} actions={actions} role={role} />
       </div>
     </div>
+  )
+}
+
+function DetailSkeleton() {
+  return (
+    <div className="space-y-6">
+      <SkeletonBlock className="h-28" />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <SkeletonBlock className="h-48" />
+        <SkeletonBlock className="h-48" />
+        <SkeletonBlock className="h-48" />
+        <SkeletonBlock className="h-48" />
+      </div>
+    </div>
+  )
+}
+
+function NotFoundCard() {
+  return (
+    <Card>
+      <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border-strong bg-parchment/60 px-6 py-12 text-center">
+        <p className="font-serif text-lg text-ink">Visit not found</p>
+        <p className="max-w-sm text-sm text-ink-muted">
+          This visit does not exist or is no longer available.
+        </p>
+        <Link
+          to="/visits"
+          className="rounded-lg border border-border-strong bg-elevated px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-sand"
+        >
+          Back to visits
+        </Link>
+      </div>
+    </Card>
   )
 }
