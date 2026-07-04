@@ -14,6 +14,21 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../api/auth', () => mocks)
 
+// The dashboard and queue landing pages now fetch live data. These routing
+// tests only care about which page renders, so keep the data queries pending
+// (headers render immediately, independent of data) instead of hitting axios.
+vi.mock('../api/dashboard', () => ({
+  getDashboardStats: vi.fn(() => new Promise(() => {})),
+}))
+vi.mock('../api/queue', () => ({
+  getQueue: vi.fn(() => new Promise(() => {})),
+}))
+vi.mock('../api/catalog', () => ({
+  getDepartments: vi.fn(() => new Promise(() => {})),
+  getServiceLanes: vi.fn(() => new Promise(() => {})),
+  getProviders: vi.fn(() => new Promise(() => {})),
+}))
+
 const ADMIN_USER = { id: 1, username: 'cf_admin', role: 'ADMIN', role_display: 'Admin' }
 const PROVIDER_USER = {
   id: 2, username: 'cf_provider_1', role: 'PROVIDER', role_display: 'Doctor / Provider',
@@ -42,7 +57,7 @@ describe('routing and auth flow', () => {
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
     expect(
-      await screen.findByRole('heading', { name: /^dashboard$/i }),
+      await screen.findByRole('heading', { name: /operations dashboard/i }),
     ).toBeInTheDocument()
   })
 
@@ -78,7 +93,7 @@ describe('routing and auth flow', () => {
     renderWithProviders(<App />, { route: '/dashboard' })
 
     expect(
-      await screen.findByRole('heading', { name: /^dashboard$/i }),
+      await screen.findByRole('heading', { name: /operations dashboard/i }),
     ).toBeInTheDocument()
   })
 
@@ -98,7 +113,7 @@ describe('routing and auth flow', () => {
     renderWithProviders(<App />, { route: '/dashboard' })
 
     expect(
-      await screen.findByRole('heading', { name: /^dashboard$/i }),
+      await screen.findByRole('heading', { name: /operations dashboard/i }),
     ).toBeInTheDocument()
     // getMe is the source of truth on every boot; a real refresh re-runs it
     // against the still-valid session cookie and lands on the same page.
@@ -113,7 +128,7 @@ describe('routing and auth flow', () => {
 
     renderWithProviders(<App />, { route: '/dashboard' })
 
-    await screen.findByRole('heading', { name: /^dashboard$/i })
+    await screen.findByRole('heading', { name: /operations dashboard/i })
     await user.click(screen.getByRole('button', { name: /sign out/i }))
 
     expect(
