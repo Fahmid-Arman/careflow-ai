@@ -1,7 +1,8 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 
 import { ProtectedRoute } from './auth/ProtectedRoute'
-import { canViewDashboard } from './auth/roleAccess'
+import { RoleRoute } from './auth/RoleRoute'
+import { canUseIntake, canViewDashboard, canViewFlowBoard } from './auth/roleAccess'
 import { useAuth } from './auth/useAuth'
 import { AppShell } from './components/layout/AppShell'
 import { DashboardPage } from './pages/DashboardPage'
@@ -35,12 +36,34 @@ export function AppRoutes() {
         }
       >
         <Route path="/" element={<RoleHome />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route
+          path="/dashboard"
+          element={
+            <RoleRoute allow={canViewDashboard}>
+              <DashboardPage />
+            </RoleRoute>
+          }
+        />
+        {/* Queue and Visits are open to every clinic role; no guard needed. */}
         <Route path="/queue" element={<QueuePage />} />
-        <Route path="/intake" element={<IntakePage />} />
+        <Route
+          path="/intake"
+          element={
+            <RoleRoute allow={canUseIntake}>
+              <IntakePage />
+            </RoleRoute>
+          }
+        />
         <Route path="/visits" element={<VisitsPage />} />
         <Route path="/visits/:id" element={<VisitDetailPage />} />
-        <Route path="/flow" element={<FlowBoardPage />} />
+        <Route
+          path="/flow"
+          element={
+            <RoleRoute allow={canViewFlowBoard}>
+              <FlowBoardPage />
+            </RoleRoute>
+          }
+        />
       </Route>
 
       <Route path="*" element={<NotFoundPage />} />

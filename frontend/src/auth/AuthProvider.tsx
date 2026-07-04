@@ -1,22 +1,11 @@
-import {
-  createContext, useCallback, useEffect, useMemo, useState,
-} from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import * as authApi from '../api/auth'
 import type { CurrentUser } from '../api/types'
-
-export interface AuthContextValue {
-  user: CurrentUser | null
-  isLoading: boolean
-  isAuthenticated: boolean
-  login: (username: string, password: string) => Promise<CurrentUser>
-  logout: () => Promise<void>
-  refreshUser: () => Promise<void>
-}
-
-export const AuthContext = createContext<AuthContextValue | null>(null)
+import { AuthContext } from './AuthContext'
+import type { AuthContextValue } from './AuthContext'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null)
