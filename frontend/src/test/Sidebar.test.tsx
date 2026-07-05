@@ -58,13 +58,35 @@ describe('Sidebar navigation', () => {
     expect(screen.queryByRole('link', { name: 'Intake' })).not.toBeInTheDocument()
   })
 
-  it('renders the signed-in identity', async () => {
+  it('shows the clean role label and not the raw username for ADMIN', async () => {
     mocks.getMe.mockResolvedValue({
       id: 1, username: 'cf_admin', role: 'ADMIN', role_display: 'Admin',
     })
     renderWithProviders(<Sidebar />)
 
-    expect(await screen.findByText('cf_admin')).toBeInTheDocument()
-    expect(screen.getByText('Admin')).toBeInTheDocument()
+    expect(await screen.findByText('Admin')).toBeInTheDocument()
+    expect(screen.queryByText('cf_admin')).not.toBeInTheDocument()
+  })
+
+  it('shows "Doctor" and hides the username for PROVIDER', async () => {
+    mocks.getMe.mockResolvedValue({
+      id: 2, username: 'cf_provider_1', role: 'PROVIDER',
+      role_display: 'Doctor / Provider',
+    })
+    renderWithProviders(<Sidebar />)
+
+    expect(await screen.findByText('Doctor')).toBeInTheDocument()
+    expect(screen.queryByText('cf_provider_1')).not.toBeInTheDocument()
+  })
+
+  it('shows "Diagnostics" for DIAGNOSTIC_STAFF', async () => {
+    mocks.getMe.mockResolvedValue({
+      id: 4, username: 'cf_diagnostic', role: 'DIAGNOSTIC_STAFF',
+      role_display: 'Diagnostic Staff',
+    })
+    renderWithProviders(<Sidebar />)
+
+    expect(await screen.findByText('Diagnostics')).toBeInTheDocument()
+    expect(screen.queryByText('cf_diagnostic')).not.toBeInTheDocument()
   })
 })

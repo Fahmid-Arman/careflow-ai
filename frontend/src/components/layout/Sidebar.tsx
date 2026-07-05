@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom'
 
 import { useAuth } from '../../auth/useAuth'
+import { getRoleLabel } from '../../auth/rolePresentation'
 import { getNavItems } from './navItems'
 
 export function Sidebar() {
@@ -30,7 +31,7 @@ export function Sidebar() {
             className={({ isActive }) =>
               `block rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                 isActive
-                  ? 'bg-terracotta-tint text-terracotta-hover'
+                  ? 'bg-terracotta-tint/70 text-terracotta-hover'
                   : 'text-ink-muted hover:bg-sand hover:text-ink'
               }`
             }
@@ -40,9 +41,18 @@ export function Sidebar() {
         ))}
       </nav>
 
-      <div className="border-t border-border px-6 py-4">
-        <p className="truncate text-sm font-medium text-ink">{user.username}</p>
-        <p className="mt-0.5 text-xs text-ink-faint">{user.role_display}</p>
+      <div className="border-t border-border px-4 py-4">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-terracotta-tint font-serif text-sm font-semibold text-terracotta-hover">
+            {getRoleLabel(user.role).charAt(0)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-ink">
+              {getRoleLabel(user.role)}
+            </p>
+            <p className="text-xs text-ink-faint">Active session</p>
+          </div>
+        </div>
       </div>
     </aside>
   )

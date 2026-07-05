@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 
 import { useAuth } from '../../auth/useAuth'
 import { canViewDashboard } from '../../auth/roleAccess'
+import { getRoleLabel } from '../../auth/rolePresentation'
 
 /** Shown inside the app shell when a role opens a route it cannot use. */
 export function AccessRestricted() {
@@ -27,8 +28,9 @@ export function AccessRestricted() {
       <div>
         <h1 className="font-serif text-xl font-medium text-ink">Access restricted</h1>
         <p className="mt-2 max-w-sm text-sm text-ink-muted">
-          {user?.role_display ?? 'Your role'} does not have permission to view this
-          page. Contact a clinic administrator if you believe this is a mistake.
+          {user ? getRoleLabel(user.role) : 'Your role'} does not have permission to
+          view this page. Contact a clinic administrator if you believe this is a
+          mistake.
         </p>
       </div>
       <Link

@@ -155,6 +155,19 @@ describe('DashboardPage', () => {
     expect(screen.getByText('19 min')).toBeInTheDocument()
   })
 
+  it('renders the updated operational subtitle and KPI helper copy', async () => {
+    renderDashboard()
+
+    // Wait for a data-gated KPI hint, then assert the always-present subtitle.
+    expect(await screen.findByText('Active queue entries')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /live operational view of synthetic opd visits, queue pressure, and diagnostic flow/i,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Tier-0 attention required')).toBeInTheDocument()
+  })
+
   it('renders the service-lane breakdown', async () => {
     renderDashboard()
 

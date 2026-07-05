@@ -24,27 +24,23 @@ describe('LoginPage', () => {
     })
   })
 
-  it('renders demo credential roles and the synthetic-data note', async () => {
+  it('renders a product-style login without demo credentials', async () => {
     renderWithProviders(<LoginPage />, { route: '/login' })
 
-    expect(await screen.findByText('Admin')).toBeInTheDocument()
-    expect(screen.getByText('Front Desk')).toBeInTheDocument()
-    expect(screen.getByText('Triage Nurse')).toBeInTheDocument()
-    expect(screen.getByText('Provider')).toBeInTheDocument()
-    expect(screen.getByText('Diagnostic Staff')).toBeInTheDocument()
     expect(
-      screen.getByText(/synthetic and for workflow simulation only/i),
+      await screen.findByText(
+        /ai-assisted opd queue and diagnostic workflow operations/i,
+      ),
     ).toBeInTheDocument()
-  })
+    expect(screen.getByText(/staff access only/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/synthetic environment for clinic workflow simulation/i),
+    ).toBeInTheDocument()
 
-  it('fills the username and password when a demo credential is clicked', async () => {
-    const user = userEvent.setup()
-    renderWithProviders(<LoginPage />, { route: '/login' })
-
-    await user.click(await screen.findByText('Admin'))
-
-    expect(screen.getByLabelText(/username/i)).toHaveValue('cf_admin')
-    expect(screen.getByLabelText(/password/i)).toHaveValue('careflow-demo-123')
+    // No demo usernames or shared password should be exposed in the product UI.
+    expect(screen.queryByText(/cf_admin/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/careflow-demo-123/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/demo credentials/i)).not.toBeInTheDocument()
   })
 
   it('toggles the password field visibility', async () => {
@@ -69,7 +65,7 @@ describe('LoginPage', () => {
     const user = userEvent.setup()
     renderWithProviders(<LoginPage />, { route: '/login' })
 
-    await user.type(await screen.findByLabelText(/username/i), 'cf_admin')
+    await user.type(await screen.findByLabelText(/username/i), 'staff_user')
     await user.type(screen.getByLabelText(/password/i), 'wrong-password')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
@@ -83,8 +79,8 @@ describe('LoginPage', () => {
     const user = userEvent.setup()
     renderWithProviders(<LoginPage />, { route: '/login' })
 
-    await user.type(await screen.findByLabelText(/username/i), 'cf_admin')
-    await user.type(screen.getByLabelText(/password/i), 'careflow-demo-123')
+    await user.type(await screen.findByLabelText(/username/i), 'staff_user')
+    await user.type(screen.getByLabelText(/password/i), 'a-password')
     await user.click(screen.getByRole('button', { name: /^sign in$/i }))
 
     expect(screen.getByRole('button', { name: /signing in/i })).toBeDisabled()

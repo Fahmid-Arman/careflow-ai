@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 
 import { useAuth } from '../../auth/useAuth'
-import { Badge } from '../ui/Badge'
+import { getRoleLabel } from '../../auth/rolePresentation'
 import { Button } from '../ui/Button'
 import { getNavItems } from './navItems'
 import { getRouteMeta } from './routeMeta'
@@ -51,8 +51,14 @@ export function Topbar() {
             {' · '}
             {now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
           </span>
-          <Badge tone="brass">Synthetic demo</Badge>
-          {user && <Badge tone="neutral">{user.role_display}</Badge>}
+          <span className="hidden rounded-full border border-border bg-sand px-2 py-0.5 text-[10px] font-medium tracking-wide text-ink-faint sm:inline">
+            Synthetic
+          </span>
+          {user && (
+            <span className="rounded-full border border-border-strong bg-elevated px-2.5 py-0.5 text-xs font-medium text-ink-muted">
+              {getRoleLabel(user.role)}
+            </span>
+          )}
           <Button variant="secondary" size="sm" onClick={() => void handleLogout()}>
             Sign out
           </Button>
@@ -68,7 +74,7 @@ export function Topbar() {
             className={({ isActive }) =>
               `shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
                 isActive
-                  ? 'bg-terracotta-tint text-terracotta-hover'
+                  ? 'bg-terracotta-tint/70 text-terracotta-hover'
                   : 'text-ink-muted hover:bg-sand hover:text-ink'
               }`
             }

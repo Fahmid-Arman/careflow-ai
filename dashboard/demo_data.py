@@ -84,17 +84,19 @@ class ClinicDemoDataService:
     ]
 
     # (code_suffix, full_name, age, sex, phone, risk_flag)
+    # Synthetic modern Dhaka clinic patients. Names are fabricated for workflow
+    # simulation and do not represent real people.
     PATIENTS = [
-        ('001', 'Amina Demo', 34, Patient.Sex.FEMALE, '01000000001', True),
-        ('002', 'Rahim Demo', 45, Patient.Sex.MALE, '01000000002', False),
-        ('003', 'Nusrat Demo', 29, Patient.Sex.FEMALE, '01000000003', True),
-        ('004', 'Hasan Demo', 52, Patient.Sex.MALE, '01000000004', False),
-        ('005', 'Farzana Demo', 38, Patient.Sex.FEMALE, '01000000005', False),
-        ('006', 'Imran Demo', 61, Patient.Sex.MALE, '01000000006', False),
-        ('007', 'Maliha Demo', 27, Patient.Sex.FEMALE, '01000000007', False),
-        ('008', 'Tanvir Demo', 40, Patient.Sex.MALE, '01000000008', False),
-        ('009', 'Samira Demo', 33, Patient.Sex.FEMALE, '01000000009', False),
-        ('010', 'Arif Demo', 48, Patient.Sex.MALE, '01000000010', False),
+        ('001', 'Zara Rahman', 34, Patient.Sex.FEMALE, '01000000001', True),
+        ('002', 'Armaan Chowdhury', 45, Patient.Sex.MALE, '01000000002', False),
+        ('003', 'Nadia Karim', 29, Patient.Sex.FEMALE, '01000000003', True),
+        ('004', 'Rayan Ahmed', 52, Patient.Sex.MALE, '01000000004', False),
+        ('005', 'Inaya Hossain', 38, Patient.Sex.FEMALE, '01000000005', False),
+        ('006', 'Saif Rahman', 61, Patient.Sex.MALE, '01000000006', False),
+        ('007', 'Aaliyah Khan', 27, Patient.Sex.FEMALE, '01000000007', False),
+        ('008', 'Zayan Mahmood', 40, Patient.Sex.MALE, '01000000008', False),
+        ('009', 'Naira Islam', 33, Patient.Sex.FEMALE, '01000000009', False),
+        ('010', 'Rayhan Siddiq', 48, Patient.Sex.MALE, '01000000010', False),
     ]
 
     # ------------------------------------------------------------------
@@ -255,9 +257,9 @@ class ClinicDemoDataService:
     @classmethod
     def _seed_providers(cls, counts, users, departments):
         provider_specs = [
-            ('cf_provider_1', 'GENERAL_MED', 'Dr. Demo Rahman',
+            ('cf_provider_1', 'GENERAL_MED', 'Dr. Ayaan Rahman',
              'General Medicine', 12),
-            ('cf_provider_2', 'EMERGENCY', 'Dr. Demo Karim',
+            ('cf_provider_2', 'EMERGENCY', 'Dr. Nusaybah Karim',
              'Emergency Desk', 15),
         ]
         providers = {}

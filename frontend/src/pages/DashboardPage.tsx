@@ -28,7 +28,8 @@ export function DashboardPage() {
             Operations Dashboard
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Today’s synthetic clinic flow, queue pressure, and workflow signals.
+            Live operational view of synthetic OPD visits, queue pressure, and
+            diagnostic flow.
           </p>
         </div>
         <div className="flex items-center gap-3">

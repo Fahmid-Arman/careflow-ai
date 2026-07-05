@@ -132,7 +132,7 @@ describe('routing and auth flow', () => {
     await user.click(screen.getByRole('button', { name: /sign out/i }))
 
     expect(
-      await screen.findByRole('heading', { name: /staff sign in/i }),
+      await screen.findByRole('heading', { name: /^sign in$/i }),
     ).toBeInTheDocument()
     expect(mocks.logout).toHaveBeenCalledOnce()
   })

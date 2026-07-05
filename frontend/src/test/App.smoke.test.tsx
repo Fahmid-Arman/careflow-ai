@@ -19,10 +19,11 @@ describe('App', () => {
     renderWithProviders(<App />, { route: '/' })
 
     expect(
-      await screen.findByRole('heading', { name: /staff sign in/i }),
+      await screen.findByRole('heading', { name: /^sign in$/i }),
     ).toBeInTheDocument()
     expect(screen.getByLabelText(/username/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/password/i)).toBeInTheDocument()
-    expect(screen.getByText(/careflow-demo-123/i)).toBeInTheDocument()
+    // The product login must not expose demo credentials.
+    expect(screen.queryByText(/careflow-demo-123/i)).not.toBeInTheDocument()
   })
 })

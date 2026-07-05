@@ -459,7 +459,7 @@ class ClinicDemoDataServiceTests(TestCase):
             self.assertEqual(provider.user.role, 'PROVIDER')
         provider_1 = CatalogProvider.objects.get(user__username='cf_provider_1')
         self.assertEqual(provider_1.department.code, 'GENERAL_MED')
-        self.assertEqual(provider_1.display_name, 'Dr. Demo Rahman')
+        self.assertEqual(provider_1.display_name, 'Dr. Ayaan Rahman')
 
     def test_creates_only_synthetic_patients(self):
         demo_patients = Patient.objects.filter(
@@ -468,6 +468,16 @@ class ClinicDemoDataServiceTests(TestCase):
         for patient in demo_patients:
             self.assertTrue(patient.is_synthetic)
             self.assertTrue(patient.phone.startswith('010000000'))
+
+    def test_uses_modern_synthetic_patient_names(self):
+        names = set(
+            Patient.objects.filter(patient_code__startswith=PATIENT_CODE_PREFIX)
+            .values_list('full_name', flat=True)
+        )
+        self.assertIn('Zara Rahman', names)
+        self.assertIn('Rayhan Siddiq', names)
+        # The old placeholder "<name> Demo" suffix should be gone.
+        self.assertFalse(any(name.endswith(' Demo') for name in names))
 
     def test_creates_visits_across_all_seven_service_lanes(self):
         demo_visits = PatientVisit.objects.filter(

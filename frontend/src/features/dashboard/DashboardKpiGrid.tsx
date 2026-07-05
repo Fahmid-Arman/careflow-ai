@@ -9,36 +9,36 @@ export function DashboardKpiGrid({ summary }: { summary: DashboardStats['summary
       <StatCard
         label="Visits today"
         value={summary.visits_today}
-        hint={`${summary.active_visits} active now`}
+        hint="Registered today"
       />
       <StatCard
         label="Currently waiting"
-        value={summary.waiting_visits}
+        value={summary.active_queue_entries}
         accent="amber"
-        hint={`${summary.active_queue_entries} in queue`}
+        hint="Active queue entries"
       />
       <StatCard
         label="Emergency waiting"
         value={summary.emergency_waiting}
         accent="terracotta"
-        hint="Emergency lane, tier 0"
+        hint="Tier-0 attention required"
       />
       <StatCard
         label="Avg. estimated wait"
         value={formatMinutes(summary.average_estimated_wait_minutes)}
         accent="sage"
-        hint={`Total path ${formatMinutes(summary.average_total_estimated_minutes)}`}
+        hint="Based on latest estimates"
       />
       <StatCard
         label="In service"
         value={summary.in_service_visits}
-        hint={`${summary.completed_visits} completed`}
+        hint="Currently being served"
       />
       <StatCard
         label="Override rate"
         value={formatPercent(summary.override_rate_percent)}
         accent="amber"
-        hint="Accountability signal"
+        hint="Logged accountability signal"
       />
     </div>
   )

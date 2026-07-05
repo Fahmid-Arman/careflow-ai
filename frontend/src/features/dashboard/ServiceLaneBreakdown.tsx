@@ -12,8 +12,8 @@ export function ServiceLaneBreakdown({
   if (lanes.length === 0) {
     return (
       <EmptyState
-        title="No service-lane activity yet"
-        hint="Active visits will appear here as they arrive today."
+        title="No lane activity recorded for today"
+        hint="Active service-lane movement will appear here as visits are processed."
       />
     )
   }
