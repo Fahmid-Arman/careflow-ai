@@ -31,7 +31,23 @@ SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-change-this-before-product
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv('DEBUG', 'True') == 'True'
 
-ALLOWED_HOSTS = []
+# Comma-separated host names allowed to serve the app.
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+    if host.strip()
+]
+
+# Comma-separated origins trusted for CSRF-protected requests. The Vite dev
+# proxy keeps API calls same-origin, so these matter mainly for setups where
+# the frontend origin differs from the backend host.
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        'CSRF_TRUSTED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173'
+    ).split(',')
+    if origin.strip()
+]
 
 
 # ---------------------------------------------------------------------------
@@ -101,11 +117,11 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # ---------------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------------
-# SQLite is the default for local development. Set DB_ENGINE=postgres (together
-# with DB_NAME, DB_USER and DB_PASSWORD) to run against PostgreSQL instead.
-# The selection logic lives in config/database.py.
+# CareFlow AI runs on PostgreSQL. Connection settings come from the DB_*
+# environment variables (see .env.example); config/database.py fails fast
+# with a clear error when any of them are missing.
 DATABASES = {
-    'default': get_database_config(os.environ, BASE_DIR),
+    'default': get_database_config(os.environ),
 }
 
 # ---------------------------------------------------------------------------

@@ -1,64 +1,64 @@
-from pathlib import Path
-
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
 
-from config.database import get_database_config
+from config.database import REQUIRED_DB_ENV_VARS, get_database_config
 
-FAKE_BASE_DIR = Path('/tmp/careflow')
-
-POSTGRES_ENV = {
-    'DB_ENGINE': 'postgres',
+FULL_ENV = {
     'DB_NAME': 'careflow_ai',
     'DB_USER': 'careflow_user',
-    'DB_PASSWORD': 'dummy',
+    'DB_PASSWORD': 'dummy-password',
+    'DB_HOST': 'localhost',
+    'DB_PORT': '5432',
 }
 
 
 class DatabaseConfigTests(SimpleTestCase):
-    """Unit tests for the environment-gated database selector."""
+    """Unit tests for the PostgreSQL-only database configuration."""
 
-    def test_defaults_to_sqlite_when_db_engine_unset(self):
-        config = get_database_config({}, FAKE_BASE_DIR)
-        self.assertEqual(config['ENGINE'], 'django.db.backends.sqlite3')
-        self.assertEqual(config['NAME'], FAKE_BASE_DIR / 'db.sqlite3')
-
-    def test_empty_db_engine_falls_back_to_sqlite(self):
-        config = get_database_config({'DB_ENGINE': ''}, FAKE_BASE_DIR)
-        self.assertEqual(config['ENGINE'], 'django.db.backends.sqlite3')
-
-    def test_sqlite_selected_explicitly(self):
-        config = get_database_config({'DB_ENGINE': 'sqlite'}, FAKE_BASE_DIR)
-        self.assertEqual(config['ENGINE'], 'django.db.backends.sqlite3')
-
-    def test_postgres_selected_with_required_variables(self):
-        config = get_database_config(POSTGRES_ENV, FAKE_BASE_DIR)
+    def test_builds_postgresql_config_from_env(self):
+        config = get_database_config(FULL_ENV)
         self.assertEqual(config['ENGINE'], 'django.db.backends.postgresql')
         self.assertEqual(config['NAME'], 'careflow_ai')
         self.assertEqual(config['USER'], 'careflow_user')
-        self.assertEqual(config['PASSWORD'], 'dummy')
-
-    def test_postgres_host_and_port_default_when_absent(self):
-        config = get_database_config(POSTGRES_ENV, FAKE_BASE_DIR)
+        self.assertEqual(config['PASSWORD'], 'dummy-password')
         self.assertEqual(config['HOST'], 'localhost')
         self.assertEqual(config['PORT'], '5432')
 
-    def test_postgres_uses_provided_host_and_port(self):
-        env = {**POSTGRES_ENV, 'DB_HOST': 'db.internal', 'DB_PORT': '6543'}
-        config = get_database_config(env, FAKE_BASE_DIR)
-        self.assertEqual(config['HOST'], 'db.internal')
-        self.assertEqual(config['PORT'], '6543')
+    def test_every_connection_variable_is_required(self):
+        self.assertEqual(
+            REQUIRED_DB_ENV_VARS,
+            ('DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_HOST', 'DB_PORT'),
+        )
+        for name in REQUIRED_DB_ENV_VARS:
+            env = {key: value for key, value in FULL_ENV.items() if key != name}
+            with self.assertRaisesRegex(ImproperlyConfigured, name):
+                get_database_config(env)
 
-    def test_db_engine_is_case_insensitive(self):
-        env = {**POSTGRES_ENV, 'DB_ENGINE': 'Postgres'}
-        config = get_database_config(env, FAKE_BASE_DIR)
-        self.assertEqual(config['ENGINE'], 'django.db.backends.postgresql')
+    def test_blank_variable_counts_as_missing(self):
+        env = {**FULL_ENV, 'DB_HOST': ''}
+        with self.assertRaisesRegex(ImproperlyConfigured, 'DB_HOST'):
+            get_database_config(env)
 
-    def test_missing_postgres_variables_raise(self):
-        env = {'DB_ENGINE': 'postgres', 'DB_NAME': 'careflow_ai'}
+    def test_empty_environment_lists_every_missing_variable(self):
+        with self.assertRaises(ImproperlyConfigured) as ctx:
+            get_database_config({})
+        message = str(ctx.exception)
+        for name in REQUIRED_DB_ENV_VARS:
+            self.assertIn(name, message)
+
+    def test_no_implicit_sqlite_fallback(self):
+        # An unconfigured environment must fail loudly instead of silently
+        # returning a SQLite (or any other) backend.
         with self.assertRaises(ImproperlyConfigured):
-            get_database_config(env, FAKE_BASE_DIR)
+            get_database_config({})
 
-    def test_unsupported_engine_raises(self):
-        with self.assertRaises(ImproperlyConfigured):
-            get_database_config({'DB_ENGINE': 'mysql'}, FAKE_BASE_DIR)
+    def test_legacy_sqlite_engine_selection_is_rejected(self):
+        env = {**FULL_ENV, 'DB_ENGINE': 'sqlite'}
+        with self.assertRaisesRegex(ImproperlyConfigured, 'PostgreSQL'):
+            get_database_config(env)
+
+    def test_legacy_postgres_engine_value_is_tolerated(self):
+        for value in ('postgres', 'postgresql', 'Postgres'):
+            env = {**FULL_ENV, 'DB_ENGINE': value}
+            config = get_database_config(env)
+            self.assertEqual(config['ENGINE'], 'django.db.backends.postgresql')

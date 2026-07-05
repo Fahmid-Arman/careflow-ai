@@ -1,59 +1,53 @@
 """Database configuration helpers.
 
-The active database backend is selected at runtime through the ``DB_ENGINE``
-environment variable, so the same settings module runs on SQLite locally and
-on PostgreSQL in deployed environments.
+CareFlow AI runs on PostgreSQL only. Connection settings come from required
+environment variables, and missing values fail fast with a clear error rather
+than silently falling back to another backend.
 """
-from pathlib import Path
-
 from django.core.exceptions import ImproperlyConfigured
 
-SQLITE = 'sqlite'
-POSTGRES = 'postgres'
-SUPPORTED_ENGINES = (SQLITE, POSTGRES)
+REQUIRED_DB_ENV_VARS = ('DB_NAME', 'DB_USER', 'DB_PASSWORD', 'DB_HOST', 'DB_PORT')
+
+# Values of the legacy DB_ENGINE variable that are still tolerated. The
+# variable is no longer needed; anything else (e.g. "sqlite") is rejected so a
+# stale .env produces an actionable error instead of a surprise backend.
+_ACCEPTED_ENGINE_VALUES = ('', 'postgres', 'postgresql')
 
 
-def get_database_config(env, base_dir):
-    """Build the ``DATABASES['default']`` mapping for the given environment.
+def get_database_config(env):
+    """Build the PostgreSQL ``DATABASES['default']`` mapping.
 
     Args:
         env: Mapping of environment variables (typically ``os.environ``).
-        base_dir: Project base directory, used to locate the SQLite file.
 
     Returns:
         A dict suitable for use as ``DATABASES['default']``.
 
     Raises:
-        ImproperlyConfigured: If ``DB_ENGINE`` names an unsupported backend, or
-            if required PostgreSQL variables are missing.
+        ImproperlyConfigured: If any required PostgreSQL variable is missing,
+            or if a legacy ``DB_ENGINE`` value selects an unsupported backend.
     """
-    engine = (env.get('DB_ENGINE') or '').strip().lower() or SQLITE
-
-    if engine == SQLITE:
-        return {
-            'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': Path(base_dir) / 'db.sqlite3',
-        }
-
-    if engine == POSTGRES:
-        required = ('DB_NAME', 'DB_USER', 'DB_PASSWORD')
-        missing = [name for name in required if not env.get(name)]
-        if missing:
-            raise ImproperlyConfigured(
-                'DB_ENGINE=postgres requires the following environment '
-                'variable(s): {}.'.format(', '.join(missing))
-            )
-        return {
-            'ENGINE': 'django.db.backends.postgresql',
-            'NAME': env['DB_NAME'],
-            'USER': env['DB_USER'],
-            'PASSWORD': env['DB_PASSWORD'],
-            'HOST': env.get('DB_HOST', 'localhost'),
-            'PORT': env.get('DB_PORT', '5432'),
-        }
-
-    raise ImproperlyConfigured(
-        "Unsupported DB_ENGINE '{}'. Supported values are {}.".format(
-            engine, ' and '.join(SUPPORTED_ENGINES)
+    engine = (env.get('DB_ENGINE') or '').strip().lower()
+    if engine not in _ACCEPTED_ENGINE_VALUES:
+        raise ImproperlyConfigured(
+            "Unsupported DB_ENGINE '{}': CareFlow AI requires PostgreSQL. "
+            'Remove DB_ENGINE from your environment and set the DB_* '
+            'variables instead (see .env.example).'.format(engine)
         )
-    )
+
+    missing = [name for name in REQUIRED_DB_ENV_VARS if not env.get(name)]
+    if missing:
+        raise ImproperlyConfigured(
+            'PostgreSQL configuration is incomplete; missing environment '
+            'variable(s): {}. Copy .env.example to .env and adjust the '
+            'values for your setup.'.format(', '.join(missing))
+        )
+
+    return {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': env['DB_NAME'],
+        'USER': env['DB_USER'],
+        'PASSWORD': env['DB_PASSWORD'],
+        'HOST': env['DB_HOST'],
+        'PORT': env['DB_PORT'],
+    }

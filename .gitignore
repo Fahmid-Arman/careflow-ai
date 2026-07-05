@@ -3,6 +3,12 @@
 venv/
 env/
 
+# Node / frontend
+node_modules/
+
+# Local assistant/tooling state
+.claude/
+
 # Python cache files
 __pycache__/
 *.py[cod]

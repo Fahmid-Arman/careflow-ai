@@ -490,6 +490,33 @@ class ClinicDemoDataServiceTests(TestCase):
         expected_codes = {code for code, _ in ServiceLane.Code.choices}
         self.assertEqual(lane_codes, expected_codes)
 
+    def test_seeded_visits_have_varied_todays_arrival_times(self):
+        arrival_times = list(
+            PatientVisit.objects.filter(
+                visit_code__startswith=VISIT_CODE_PREFIX,
+            ).values_list('arrival_time', flat=True)
+        )
+        self.assertEqual(len(arrival_times), 10)
+        # Staggered offsets: every seeded visit arrives at a distinct time...
+        self.assertEqual(len(set(arrival_times)), 10)
+        # ...within the last hour, so a fresh seed always shows today's data.
+        now = timezone.now()
+        for arrival in arrival_times:
+            self.assertGreaterEqual(now - arrival, timedelta(0))
+            self.assertLessEqual(now - arrival, timedelta(hours=1))
+
+    def test_seeded_queue_entries_have_varied_enqueued_times(self):
+        entries = QueueEntry.objects.filter(
+            visit__visit_code__startswith=VISIT_CODE_PREFIX,
+        ).select_related('visit')
+        enqueued_times = [entry.enqueued_at for entry in entries]
+        self.assertGreaterEqual(len(enqueued_times), 7)
+        # Queue-join times follow each visit's staggered arrival instead of
+        # all sharing the seed-run moment.
+        self.assertEqual(len(set(enqueued_times)), len(enqueued_times))
+        for entry in entries:
+            self.assertGreater(entry.enqueued_at, entry.visit.arrival_time)
+
     def test_queue_entries_have_no_duplicate_active_entries(self):
         demo_visits = PatientVisit.objects.filter(
             visit_code__startswith=VISIT_CODE_PREFIX)

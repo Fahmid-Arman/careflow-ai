@@ -306,17 +306,23 @@ class ClinicDemoDataService:
              enumerate(cls.PATIENTS)}
 
         # (suffix, patient_suffix, complaint, risk_flag, arrival_offset_minutes)
+        #
+        # Arrival offsets are staggered so seeded queues and visit lists show
+        # realistic, distinct times. The emergency visit keeps the largest
+        # offset: priority adds only minutes_waited // 2, so non-emergency
+        # visits (lane base <= 55, offsets <= 40) can never overtake the
+        # emergency lane's base-100, tier-0 score.
         specs = [
-            ('001', '001', 'Chest pain and breathing difficulty', True, 0),
-            ('002', '002', 'General consultation for routine concern', False, 45),
-            ('003', '003', 'Follow up visit requested', True, 0),
-            ('004', '004', 'Blood test and sample collection', False, 0),
-            ('005', '005', 'Review report result', False, 0),
-            ('006', '006', 'Medication refill request', False, 0),
-            ('007', '007', 'Billing and receipt issue', False, 0),
-            ('008', '008', 'General consultation for routine concern', False, 0),
-            ('009', '009', 'Billing and receipt issue', False, 0),
-            ('010', '010', 'General consultation for routine concern', False, 0),
+            ('001', '001', 'Chest pain and breathing difficulty', True, 55),
+            ('002', '002', 'General consultation for routine concern', False, 40),
+            ('003', '003', 'Follow up visit requested', True, 36),
+            ('004', '004', 'Blood test and sample collection', False, 31),
+            ('005', '005', 'Review report result', False, 27),
+            ('006', '006', 'Medication refill request', False, 22),
+            ('007', '007', 'Billing and receipt issue', False, 18),
+            ('008', '008', 'General consultation for routine concern', False, 14),
+            ('009', '009', 'Billing and receipt issue', False, 9),
+            ('010', '010', 'General consultation for routine concern', False, 5),
         ]
 
         visits = {}
@@ -358,7 +364,8 @@ class ClinicDemoDataService:
 
             if not QueueEntry.objects.filter(
                     visit=visit, state__in=QueueEntry.ACTIVE_STATES).exists():
-                VisitService.mark_visit_waiting(visit=visit)
+                _, entry = VisitService.mark_visit_waiting(visit=visit)
+                cls._align_enqueued_at(entry, visit)
                 counts['queue_entries']['created'] += 1
             else:
                 counts['queue_entries']['existing'] += 1
@@ -383,11 +390,28 @@ class ClinicDemoDataService:
             entry = VisitService.create_queue_entry_for_visit(visit=visit_004)
             entry.state = QueueEntry.State.CALLED
             entry.called_at = timezone.now()
+            entry.enqueued_at = cls._enqueued_time_for(visit_004)
             entry.full_clean()
             entry.save()
             counts['queue_entries']['created'] += 1
         else:
             counts['queue_entries']['existing'] += 1
+
+    @staticmethod
+    def _enqueued_time_for(visit):
+        """Queue-join time aligned with the visit's staggered arrival.
+
+        Patients join the queue shortly after arriving, so seeded queue
+        timestamps look realistic instead of all sharing the seed-run moment.
+        Priority scoring is unaffected: it derives waiting time from the
+        visit's ``arrival_time``, never from ``enqueued_at``.
+        """
+        return visit.arrival_time + timedelta(minutes=2)
+
+    @classmethod
+    def _align_enqueued_at(cls, entry, visit):
+        entry.enqueued_at = cls._enqueued_time_for(visit)
+        entry.save(update_fields=['enqueued_at'])
 
     @classmethod
     def _recalculate_priorities(cls, visits):
