@@ -53,9 +53,42 @@ const OVERRIDE_TYPE_ROLES: Record<OverrideType, UserRole[]> = {
   ROUTING: ['ADMIN', 'TRIAGE_NURSE'],
 }
 
+export const OVERRIDE_TYPES = Object.keys(OVERRIDE_TYPE_ROLES) as OverrideType[]
+
 export function canCreateOverrideType(
   role: UserRole,
   overrideType: OverrideType,
 ): boolean {
   return OVERRIDE_TYPE_ROLES[overrideType].includes(role)
+}
+
+/** Override types the role may create; empty means no "Record override" action. */
+export function availableOverrideTypes(role: UserRole): OverrideType[] {
+  return OVERRIDE_TYPES.filter((type) => canCreateOverrideType(role, type))
+}
+
+// Step types each role may advance (mirror of visits/permissions.py). A provider
+// also needs to own the visit; the backend enforces that and returns 403, which
+// the UI surfaces inline, so the type check is enough to decide button visibility.
+const PROVIDER_STEP_TYPES = new Set([
+  'DOCTOR_REVIEW',
+  'DOCTOR_CONSULTATION',
+  'EMERGENCY_DESK',
+  'URGENT_REVIEW',
+])
+const DIAGNOSTIC_STAFF_STEP_TYPES = new Set([
+  'REGISTRATION',
+  'PAYMENT',
+  'SAMPLE_COLLECTION',
+  'IMAGING',
+  'REPORT_COLLECTION',
+  'PHARMACY',
+  'ADMIN_BILLING',
+])
+
+export function canAdvanceStepType(role: UserRole, stepType: string): boolean {
+  if (role === 'ADMIN') return true
+  if (role === 'PROVIDER') return PROVIDER_STEP_TYPES.has(stepType)
+  if (role === 'DIAGNOSTIC_STAFF') return DIAGNOSTIC_STAFF_STEP_TYPES.has(stepType)
+  return false
 }

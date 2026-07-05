@@ -9,11 +9,18 @@ export interface StepListParams {
 }
 
 export async function getDiagnosticSteps(
-  params?: StepListParams,
+  params: StepListParams = {},
 ): Promise<PaginatedResponse<DiagnosticStep>> {
+  // Omit blank filters so the backend applies its defaults instead of empty params.
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      query[key] = String(value)
+    }
+  }
   const response = await apiClient.get<PaginatedResponse<DiagnosticStep>>(
     '/diagnostic-steps/',
-    { params },
+    { params: Object.keys(query).length > 0 ? query : undefined },
   )
   return response.data
 }

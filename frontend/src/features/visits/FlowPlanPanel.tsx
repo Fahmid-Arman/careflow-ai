@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -73,7 +75,11 @@ export function FlowPlanPanel({ visit, actions, role }: FlowPlanPanelProps) {
               ))}
             </ol>
             <p className="text-xs text-ink-faint">
-              Step advancement and the full flow board arrive in the next phase.
+              Advance these steps from the{' '}
+              <Link to="/flow" className="font-medium text-terracotta hover:text-terracotta-hover">
+                Flow Board
+              </Link>
+              .
             </p>
           </>
         ) : (

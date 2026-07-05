@@ -10,6 +10,7 @@ import { InlineError } from '../components/ui/InlineError'
 import { SkeletonBlock } from '../components/ui/SkeletonBlock'
 import { ClassificationPanel } from '../features/visits/ClassificationPanel'
 import { FlowPlanPanel } from '../features/visits/FlowPlanPanel'
+import { OverrideHistoryPanel } from '../features/visits/OverrideHistoryPanel'
 import { QueuePriorityPanel } from '../features/visits/QueuePriorityPanel'
 import { VisitHeaderCard } from '../features/visits/VisitHeaderCard'
 import { WaitEstimatePanel } from '../features/visits/WaitEstimatePanel'
@@ -66,6 +67,8 @@ export function VisitDetailPage() {
         <WaitEstimatePanel visit={visit} actions={actions} role={role} />
         <FlowPlanPanel visit={visit} actions={actions} role={role} />
       </div>
+
+      <OverrideHistoryPanel visitId={visit.id} role={role} />
     </div>
   )
 }
