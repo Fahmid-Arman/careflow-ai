@@ -389,7 +389,7 @@ class DashboardStatsAPITests(TestCase):
 
 
 # ===========================================================================
-# Synthetic clinic demo data seed (Phase 12)
+# Synthetic clinic demo data seed
 # ===========================================================================
 
 from io import StringIO

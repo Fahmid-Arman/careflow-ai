@@ -1343,7 +1343,7 @@ def make_step(flow_plan, sequence=1, label='Registration',
     )
 
 
-# Expected flow templates, mirrored from the phase specification.
+# Expected flow templates, mirrored from the flow-template definitions in DiagnosticFlowService.
 EXPECTED_TEMPLATES = {
     ServiceLane.Code.EMERGENCY_ATTENTION: [
         ('URGENT_REVIEW', 'Urgent Review Desk', 5),

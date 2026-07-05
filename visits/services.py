@@ -2,8 +2,9 @@
 
 Visit creation, code generation, queue-entry creation, and status transitions
 live here so the business logic stays in one testable place and model
-``save()`` remains simple. Priority scoring is intentionally not implemented in
-this phase; priority scores stay at their default of 0 unless supplied.
+``save()`` remains simple. Priority scoring lives in PriorityQueueService in
+this module; visit creation leaves scores at 0 until a recalculation persists
+them.
 """
 import math
 from collections import Counter

@@ -246,7 +246,7 @@ class QueueEntry(models.Model):
         verbose_name = 'Queue Entry'
         verbose_name_plural = 'Queue Entries'
         # Simple, safe default; priority-based queue ordering is computed by the
-        # scoring service in a later phase, not by the model default.
+        # scoring service, not by the model default.
         ordering = ['-enqueued_at']
         indexes = [
             Index(fields=['state'], name='qentry_state_idx'),

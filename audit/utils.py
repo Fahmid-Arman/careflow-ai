@@ -8,9 +8,9 @@ Usage:
 
     log_action(
         actor=request.user,
-        action='SUPPORT_REQUEST_SUBMITTED',
-        target=support_request,
-        description='Student alice submitted a support request.',
+        action='VISIT_CLASSIFIED',
+        target=visit,
+        description='Visit CFV-000001 classified into the emergency lane.',
     )
 """
 from .models import AuditLog
@@ -22,7 +22,7 @@ def log_action(actor, action, target=None, description='', metadata=None):
 
     Args:
         actor       : User instance or None (None = system-generated action).
-        action      : str — short identifier, e.g. 'CASE_ASSIGNED'.
+        action      : str — short identifier, e.g. 'VISIT_CLASSIFIED'.
         target      : Model instance or None — the object the action was performed on.
         description : str — human-readable explanation (optional).
         metadata    : dict or None — extra context to store as JSON (optional).

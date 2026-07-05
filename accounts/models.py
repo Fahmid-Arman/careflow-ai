@@ -4,7 +4,7 @@ from django.db import models
 
 class User(AbstractUser):
     """
-    Custom User model for UniCareFlow.
+    Custom User model for CareFlow AI.
 
     Extends Django's built-in AbstractUser so we keep all the standard
     fields (username, email, password, first_name, last_name, is_active,

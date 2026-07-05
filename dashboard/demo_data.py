@@ -2,9 +2,7 @@
 
 All data created here is fictional: synthetic patient names, fake phone
 numbers, and invented operational scenarios. Nothing here represents a real
-person, a real hospital, or a real medical record. This is separate from the
-legacy `seed_demo_data` command, which seeds the old student-support domain
-and must keep working unmodified.
+person, a real hospital, or a real medical record.
 
 Demo records use stable, prefixed identifiers (usernames starting with
 `cf_`, patient codes starting with `CFP-DEMO-`, visit codes starting with
