@@ -10,18 +10,37 @@ CareFlow AI models the operational core of a modern outpatient clinic: front-des
 
 ## Screenshots
 
-Screenshots live in [`docs/screenshots/`](docs/screenshots/) and are captured with the workflow described in [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md):
+### Product Login
 
-| # | File | Screen |
-|---|------|--------|
-| 1 | `01-login.png` | Product login (no exposed credentials) |
-| 2 | `02-dashboard.png` | Operations dashboard — KPIs, department load, lane breakdown |
-| 3 | `03-queue.png` | Priority queue with filters and emergency-first ordering |
-| 4 | `04-intake.png` | Patient intake workflow (Front Desk) |
-| 5 | `05-visit-detail.png` | Visit detail — classification, queue, wait, flow panels |
-| 6 | `06-flow-board.png` | Flow board with role-aware step advancement (Diagnostics) |
-| 7 | `07-override-audit.png` | Staff override audit trail |
-| 8 | `08-role-access.png` | Access-restricted state for an unauthorized role |
+![CareFlow AI login screen](docs/screenshots/01-login.png)
+
+### Operations Dashboard
+
+![CareFlow AI operations dashboard](docs/screenshots/02-dashboard.png)
+
+### Priority Queue
+
+![CareFlow AI priority queue](docs/screenshots/03-queue.png)
+
+### Patient Intake
+
+![CareFlow AI patient intake workflow](docs/screenshots/04-intake.png)
+
+### Visit Detail Workflow
+
+![CareFlow AI visit detail workflow](docs/screenshots/05-visit-detail.png)
+
+### Diagnostic Flow Board
+
+![CareFlow AI diagnostic flow board](docs/screenshots/06-flow-board.png)
+
+### Staff Override Audit
+
+![CareFlow AI staff override audit trail](docs/screenshots/07-override-audit.png)
+
+### Role-Based Access Control
+
+![CareFlow AI access restricted screen](docs/screenshots/08-role-access.png)
 
 ## Key Features
 
